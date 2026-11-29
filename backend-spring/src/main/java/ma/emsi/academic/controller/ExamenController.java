@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import ma.emsi.academic.dto.examen.*;
+import ma.emsi.academic.security.SecurityUtils;
 import ma.emsi.academic.service.ExamenService;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -27,12 +28,14 @@ public class ExamenController {
     private final ExamenService examenService;
 
     @GetMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PLANNING','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Lister toutes les épreuves d'examen planifiées")
     public ResponseEntity<List<ExamenDto>> getAllExamens() {
         return ResponseEntity.ok(examenService.getAllExamens());
     }
 
     @GetMapping("/date/{date}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PLANNING','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Lister les examens par date spécifique")
     public ResponseEntity<List<ExamenDto>> getExamensByDate(
             @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
@@ -40,12 +43,14 @@ public class ExamenController {
     }
 
     @GetMapping("/groupe/{groupeId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PLANNING','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Lister les examens programmés pour un groupe")
     public ResponseEntity<List<ExamenDto>> getExamensByGroupe(@PathVariable Long groupeId) {
         return ResponseEntity.ok(examenService.getExamensByGroupe(groupeId));
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PLANNING','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Consulter le détail d'une épreuve d'examen")
     public ResponseEntity<ExamenDto> getExamenById(@PathVariable Long id) {
         return ResponseEntity.ok(examenService.getExamenById(id));
@@ -87,6 +92,7 @@ public class ExamenController {
     }
 
     @GetMapping("/{id}/places")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PLANNING','RESPONSABLE_SCOLARITE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Consulter le plan d'affectation des places et tables pour une épreuve")
     public ResponseEntity<List<ExamenAffectationDto>> getPlacesParExamen(@PathVariable Long id) {
         return ResponseEntity.ok(examenService.getPlacesParExamen(id));
@@ -97,13 +103,14 @@ public class ExamenController {
     // -------------------------------------------------------------------------
 
     @GetMapping("/convocations/me")
+    @PreAuthorize("hasAnyRole('ETUDIANT','SUPER_ADMIN')")
     @Operation(summary = "Consulter ses convocations d'examens officielles avec salle et numéro de place (Étudiant connecté)")
     public ResponseEntity<List<ConvocationEtudiantDto>> getMesConvocations(Authentication authentication) {
-        String username = authentication != null ? authentication.getName() : "etudiant";
-        return ResponseEntity.ok(examenService.getConvocationsEtudiant(username));
+        return ResponseEntity.ok(examenService.getConvocationsEtudiant(SecurityUtils.requireUsername(authentication)));
     }
 
     @GetMapping("/convocations/etudiant/{etudiantId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PLANNING','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE')")
     @Operation(summary = "Consulter les convocations officielles d'un étudiant par son ID")
     public ResponseEntity<List<ConvocationEtudiantDto>> getConvocationsEtudiant(@PathVariable Long etudiantId) {
         return ResponseEntity.ok(examenService.getConvocationsEtudiantById(etudiantId));
@@ -114,13 +121,14 @@ public class ExamenController {
     // -------------------------------------------------------------------------
 
     @GetMapping("/surveillances/me")
+    @PreAuthorize("hasAnyRole('PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE','SUPER_ADMIN')")
     @Operation(summary = "Consulter ses surveillances d'examens et sessions sous son contrôle (Enseignant connecté)")
     public ResponseEntity<List<ExamenDto>> getMesSurveillances(Authentication authentication) {
-        String username = authentication != null ? authentication.getName() : "professeur";
-        return ResponseEntity.ok(examenService.getSurveillancesEnseignant(username));
+        return ResponseEntity.ok(examenService.getSurveillancesEnseignant(SecurityUtils.requireUsername(authentication)));
     }
 
     @GetMapping("/surveillances/enseignant/{enseignantId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PLANNING','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE')")
     @Operation(summary = "Consulter les surveillances d'un enseignant par son ID")
     public ResponseEntity<List<ExamenDto>> getSurveillancesEnseignant(@PathVariable Long enseignantId) {
         return ResponseEntity.ok(examenService.getSurveillancesEnseignantById(enseignantId));

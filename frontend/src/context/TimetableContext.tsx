@@ -85,6 +85,7 @@ type ContextValue = TimetableData & {
   stats: ReturnType<typeof computeTimetableStats>;
   verificationReport: ReturnType<typeof checkTimetableConflicts>;
   mode: "live" | "demo";
+  isPlanningEnabled: boolean;
   loading: boolean;
   busy: boolean;
   error: string;
@@ -119,12 +120,18 @@ function workspaceError(reason: unknown): string {
     : "Impossible de charger le planning.";
 }
 
-export function TimetableProvider({ children }: { children: ReactNode }) {
+export function TimetableProvider({
+  children,
+  enabled = true,
+}: {
+  children: ReactNode;
+  enabled?: boolean;
+}) {
   const [calendar, setCalendar] = useState<SolverCalendar | null>(null);
   const [calendarError, setCalendarError] = useState("");
   const [data, setData] = useState<TimetableData>(EMPTY);
   const [mode, setMode] = useState<"live" | "demo">("live");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -135,7 +142,7 @@ export function TimetableProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    if (mode === "live") {
+    if (enabled && mode === "live") {
       ApiClient.get<SolverCalendar>("/planning/solver/calendar")
         .then((value) => {
           if (active) {
@@ -155,9 +162,13 @@ export function TimetableProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [mode]);
+  }, [enabled, mode]);
 
   const reload = useCallback(async () => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     const ticket = ++generation.current;
     setLoading(true);
     setError("");
@@ -178,8 +189,12 @@ export function TimetableProvider({ children }: { children: ReactNode }) {
     } finally {
       if (ticket === generation.current) setLoading(false);
     }
-  }, []);
+  }, [enabled]);
   useEffect(() => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     let active = true;
     const ticket = ++generation.current;
     ApiClient.get<TimetableData>("/planning/workspace")
@@ -203,7 +218,7 @@ export function TimetableProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [enabled]);
 
   function switchMode(next: "live" | "demo") {
     if (mutation.current) return;
@@ -416,6 +431,7 @@ export function TimetableProvider({ children }: { children: ReactNode }) {
         stats,
         verificationReport,
         mode,
+        isPlanningEnabled: enabled,
         loading,
         busy,
         error,

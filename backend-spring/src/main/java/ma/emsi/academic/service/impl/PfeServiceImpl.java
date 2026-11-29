@@ -15,6 +15,7 @@ import ma.emsi.academic.service.EtudiantService;
 import ma.emsi.academic.service.NotificationService;
 import ma.emsi.academic.service.PfeService;
 import ma.emsi.academic.service.ai.OpenRouterAiService;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -54,8 +55,9 @@ public class PfeServiceImpl implements PfeService {
 
     @Override
     @Transactional(readOnly = true)
-    public PfeProjectDto getProjet(Long id) {
+    public PfeProjectDto getProjet(Long id, String username, boolean isStaff) {
         PfeProject p = findProjectWithDetails(id);
+        assertCanViewProject(p, username, isStaff);
         return mapToProjectDto(p, null);
     }
 
@@ -506,10 +508,9 @@ public class PfeServiceImpl implements PfeService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<EvaluationPfeDto> getEvaluations(Long pfeId) {
-        if (!pfeProjectRepository.existsById(pfeId)) {
-            throw new ResourceNotFoundException("Projet PFE introuvable : " + pfeId);
-        }
+    public List<EvaluationPfeDto> getEvaluations(Long pfeId, String username, boolean isStaff) {
+        PfeProject p = findProjectWithDetails(pfeId);
+        assertCanViewProject(p, username, isStaff);
         return evaluationRepository.findByPfeProjetIdOrderByIdAsc(pfeId)
                 .stream().map(this::mapEvalToDto).toList();
     }
@@ -561,13 +562,45 @@ public class PfeServiceImpl implements PfeService {
 
     @Override
     @Transactional(readOnly = true)
-    public PvSoutenanceDto getPv(Long pfeId) {
+    public PvSoutenanceDto getPv(Long pfeId, String username, boolean isStaff) {
         PfeProject p = findProjectWithDetails(pfeId);
+        assertCanViewProject(p, username, isStaff);
         List<PfeEvaluation> evals = evaluationRepository.findByPfeProjetIdOrderByIdAsc(pfeId);
         return buildPvDto(p, evals);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> listEncadrants() {
+        return enseignantRepository.findAll().stream()
+                .filter(e -> !Boolean.FALSE.equals(e.getEstActif()))
+                .sorted(Comparator.comparing(Enseignant::getNom, Comparator.nullsLast(String::compareToIgnoreCase)))
+                .map(e -> {
+                    Map<String, Object> entry = new LinkedHashMap<>();
+                    entry.put("id", e.getId());
+                    entry.put("nom", e.getNom());
+                    entry.put("prenom", e.getPrenom());
+                    entry.put("specialite", e.getSpecialite() != null ? e.getSpecialite() : "");
+                    entry.put("grade", e.getGrade() != null ? e.getGrade() : "");
+                    entry.put("statut", e.getTypeContrat() != null ? e.getTypeContrat().name() : "PERMANENT");
+                    return entry;
+                })
+                .toList();
+    }
+
     // ==================== HELPERS ====================
+
+    private void assertCanViewProject(PfeProject project, String username, boolean isStaff) {
+        if (isStaff) {
+            return;
+        }
+        Etudiant caller = resolveEtudiant(username);
+        boolean isMember = (project.getEtudiant1() != null && caller.getId().equals(project.getEtudiant1().getId()))
+                || (project.getEtudiant2() != null && caller.getId().equals(project.getEtudiant2().getId()));
+        if (!isMember) {
+            throw new AccessDeniedException("Vous n'êtes pas autorisé à consulter ce dossier PFE.");
+        }
+    }
 
     private PfeProject findProjectWithDetails(Long id) {
         return pfeProjectRepository.findByIdWithDetails(id)

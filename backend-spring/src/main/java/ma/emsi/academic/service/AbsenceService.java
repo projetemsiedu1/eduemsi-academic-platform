@@ -13,6 +13,7 @@ public interface AbsenceService {
     ma.emsi.academic.dto.absence.BilanAbsenceEtudiantDto getBilanAbsencesEtudiant(String emailOuUsername);
     List<EtudiantAlerteAbsenceDto> getEtudiantsSeuilCritique();
     AbsenceDto enregistrerAbsence(Long etudiantId, Long seanceId, String motif);
+    AbsenceDto soumettreJustificationEtudiant(Long absenceId, String username, boolean isSuperAdmin, String motif);
     AbsenceDto justifierAbsence(Long absenceId, String motif, boolean justifiee);
     void deleteAbsence(Long absenceId);
 }

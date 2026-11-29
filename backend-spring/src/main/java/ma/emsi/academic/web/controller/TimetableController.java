@@ -175,6 +175,7 @@ public class TimetableController {
     }
 
     @PostMapping("/matching-pfe-ia")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE','RESPONSABLE_PLANNING')")
     @Operation(summary = "Matching IA sémantique pour la composition du jury de soutenance PFE (OpenRouter AI)")
     public ResponseEntity<MatchJuryResponse> matcherJuryPfe(@RequestBody MatchJuryRequest request) {
         List<Map<String, String>> enseignants = List.of(
@@ -188,6 +189,7 @@ public class TimetableController {
     }
 
     @PostMapping("/analyse-cv-ia")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE','RESPONSABLE_PLANNING')")
     @Operation(summary = "Analyse IA de CV d'enseignant candidat et détection d'adéquation avec les filières déficitaires")
     public ResponseEntity<Map<String, Object>> analyserCvCandidat(@RequestBody Map<String, String> request) {
         String cvTexte = request.getOrDefault("cvTexte", "Ingénieur Cloud senior certifié AWS et Kubernetes, 6 ans d'expérience en développement Java Spring Boot et Angular.");

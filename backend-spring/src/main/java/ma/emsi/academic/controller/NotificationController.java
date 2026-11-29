@@ -7,12 +7,12 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import ma.emsi.academic.dto.notification.CreateNotificationRequest;
 import ma.emsi.academic.dto.notification.NotificationDto;
+import ma.emsi.academic.security.SecurityUtils;
 import ma.emsi.academic.service.NotificationService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -29,21 +29,18 @@ public class NotificationController {
     @GetMapping("/me")
     @Operation(summary = "Lister les notifications de l'utilisateur connecté")
     public ResponseEntity<List<NotificationDto>> getMesNotifications(Authentication authentication) {
-        String username = authentication != null ? authentication.getName() : "etudiant";
-        String role = null;
-        if (authentication != null && authentication.getAuthorities() != null && !authentication.getAuthorities().isEmpty()) {
-            role = authentication.getAuthorities().stream()
-                    .map(GrantedAuthority::getAuthority)
-                    .findFirst()
-                    .orElse(null);
-        }
+        String username = SecurityUtils.requireUsername(authentication);
+        String role = SecurityUtils.extractPrimaryRole(authentication);
         return ResponseEntity.ok(notificationService.getNotificationsForUser(username, role));
     }
 
     @PatchMapping("/{id}/lire")
     @Operation(summary = "Marquer une notification comme lue")
-    public ResponseEntity<NotificationDto> marquerCommeLu(@PathVariable Long id) {
-        return ResponseEntity.ok(notificationService.marquerCommeLu(id));
+    public ResponseEntity<NotificationDto> marquerCommeLu(@PathVariable Long id, Authentication authentication) {
+        String username = SecurityUtils.requireUsername(authentication);
+        String role = SecurityUtils.extractPrimaryRole(authentication);
+        boolean isSuperAdmin = SecurityUtils.hasAnyRole(authentication, "ROLE_SUPER_ADMIN");
+        return ResponseEntity.ok(notificationService.marquerCommeLu(id, username, role, isSuperAdmin));
     }
 
     @PostMapping("/envoyer")

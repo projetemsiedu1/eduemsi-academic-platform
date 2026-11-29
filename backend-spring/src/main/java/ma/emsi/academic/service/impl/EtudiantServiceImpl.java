@@ -48,8 +48,7 @@ public class EtudiantServiceImpl implements EtudiantService {
         }
 
         Etudiant etudiant = etudiantRepository.findByEmail(targetEmail)
-                .orElseGet(() -> etudiantRepository.findAll().stream().findFirst()
-                        .orElseThrow(() -> new ResourceNotFoundException("Profil étudiant introuvable pour : " + emailOuUsername)));
+                .orElseThrow(() -> new ResourceNotFoundException("Profil étudiant introuvable pour : " + emailOuUsername));
 
         return mapToDto(etudiant);
     }

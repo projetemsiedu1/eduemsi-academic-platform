@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ApiClient, ApiError } from '@/lib/api-client';
-import { roleLabel, type AcademicUser } from '@/lib/auth';
+import { roleHomePath, roleLabel, type AcademicUser } from '@/lib/auth';
 import { Icon } from '@/components/ui/icon';
 import { Button } from '@/components/ui/button';
 import { TeacherSurveillances } from '@/components/timetable/TeacherSurveillances';
@@ -28,21 +28,31 @@ export function DashboardSession() {
     ApiClient.get<AcademicUser>('/auth/me').then(profile => {
       if (active) {
         if (!profile || typeof profile.role !== 'string' || typeof profile.nom !== 'string') throw new Error('Profil invalide');
+        const target = roleHomePath(profile.role);
+        if (target !== '/dashboard') {
+          router.replace(target);
+          return;
+        }
         setUser(profile);
         setError(false);
 
-        // Charger les convocations pour l'étudiant
-        setLoadingConvocations(true);
-        ApiClient.get<ConvocationEtudiant[]>('/examens/convocations/me')
-          .then(data => {
-            if (active) setConvocations(data || []);
-          })
-          .catch(() => {
-            if (active) setConvocations([]);
-          })
-          .finally(() => {
-            if (active) setLoadingConvocations(false);
-          });
+        // Charger les convocations uniquement pour le rôle étudiant
+        if (profile.role === 'ROLE_ETUDIANT') {
+          setLoadingConvocations(true);
+          ApiClient.get<ConvocationEtudiant[]>('/examens/convocations/me')
+            .then(data => {
+              if (active) setConvocations(data || []);
+            })
+            .catch(() => {
+              if (active) setConvocations([]);
+            })
+            .finally(() => {
+              if (active) setLoadingConvocations(false);
+            });
+        } else {
+          setConvocations([]);
+          setLoadingConvocations(false);
+        }
       }
     }).catch(reason => {
       if (!active) return;
@@ -80,6 +90,30 @@ export function DashboardSession() {
               {roleLabel(user.role)}{user.campusNom && <> · {user.campusNom}</>}
             </p>
 
+            {user.role === 'ROLE_ETUDIANT' && (
+              <div style={{ marginTop: '1.25rem', marginBottom: '1.5rem' }}>
+                <Link className="planning-entry-link" href="/timetable/student">
+                  Accéder à mon Espace Étudiant (Emploi du temps, Absences, PFE) <Icon name="arrow" />
+                </Link>
+              </div>
+            )}
+
+            {['ROLE_PROFESSEUR_PERMANENT', 'ROLE_PROFESSEUR_VACATAIRE'].includes(user.role) && (
+              <div style={{ marginTop: '1.25rem', marginBottom: '1.5rem' }}>
+                <Link className="planning-entry-link" href="/timetable/teacher">
+                  Accéder à mon Espace Enseignant (Cours, Surveillances & PFE) <Icon name="arrow" />
+                </Link>
+              </div>
+            )}
+
+            {['ROLE_RESPONSABLE_PFE', 'ROLE_RESPONSABLE_FILIERE'].includes(user.role) && (
+              <div style={{ marginTop: '1.25rem', marginBottom: '1.5rem' }}>
+                <Link className="planning-entry-link" href="/timetable/pfe">
+                  Accéder à la gestion PFE & Soutenances <Icon name="arrow" />
+                </Link>
+              </div>
+            )}
+
             {['ROLE_SUPER_ADMIN', 'ROLE_RESPONSABLE_PLANNING'].includes(user.role) && (
               <div style={{ marginTop: '1.25rem', marginBottom: '1.5rem' }}>
                 <Link className="planning-entry-link" href="/timetable">
@@ -108,12 +142,12 @@ export function DashboardSession() {
             )}
 
             {/* SECTION SURVEILLANCE & CONTRÔLE DE SALLE POUR L'ENSEIGNANT */}
-            {['ROLE_PROFESSEUR_PERMANENT', 'ROLE_PROFESSEUR_VACATAIRE', 'ROLE_SUPER_ADMIN', 'ROLE_RESPONSABLE_PLANNING'].includes(user.role) && (
+            {['ROLE_PROFESSEUR_PERMANENT', 'ROLE_PROFESSEUR_VACATAIRE', 'ROLE_SUPER_ADMIN'].includes(user.role) && (
               <TeacherSurveillances />
             )}
 
             {/* SECTION NOTIFICATION & CONVOCATIONS D'EXAMENS POUR L'ÉTUDIANT */}
-            {['ROLE_ETUDIANT', 'ROLE_SUPER_ADMIN', 'ROLE_RESPONSABLE_PLANNING'].includes(user.role) && (
+            {user.role === 'ROLE_ETUDIANT' && (
             <section
               style={{
                 marginTop: '2rem',

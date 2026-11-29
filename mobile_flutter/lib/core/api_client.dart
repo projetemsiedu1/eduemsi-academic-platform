@@ -2,18 +2,50 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import '../models/user_model.dart';
 import '../models/convocation_model.dart';
-import '../models/seance_model.dart';
 import '../models/examen_model.dart';
 import '../models/pfe_model.dart';
+import '../models/seance_model.dart';
+import '../models/student_profile_model.dart';
+import '../models/user_model.dart';
 import 'constants.dart';
+
+class ApiResult<T> {
+  final T data;
+  final bool fromCache;
+
+  const ApiResult({required this.data, this.fromCache = false});
+}
+
+class AbsenceBilanData {
+  final StudentProfileModel? summaryProfile;
+  final double cumulHeuresAbsence;
+  final double totalHeuresSemestre;
+  final double pourcentageAbsence;
+  final bool estRadieExamen;
+  final List<AbsenceModel> syntheseModules;
+  final List<AbsenceItemModel> historiqueAbsences;
+
+  const AbsenceBilanData({
+    this.summaryProfile,
+    this.cumulHeuresAbsence = 0.0,
+    this.totalHeuresSemestre = 90.0,
+    this.pourcentageAbsence = 0.0,
+    this.estRadieExamen = false,
+    this.syntheseModules = const [],
+    this.historiqueAbsences = const [],
+  });
+}
 
 class ApiClient {
   static String? _token;
+  static String? _usernameScope;
 
-  static void setToken(String? token) {
+  static void setToken(String? token, {String? username}) {
     _token = token;
+    if (username != null) {
+      _usernameScope = username;
+    }
   }
 
   static String? get token => _token;
@@ -29,44 +61,189 @@ class ApiClient {
     return headers;
   }
 
+  static String _cacheKey(String key) => 'cache_${_usernameScope ?? 'anon'}_$key';
+
+  static Future<void> _writeCache(String key, String rawJson) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_cacheKey(key), rawJson);
+    } catch (e) {
+      debugPrint('Erreur écriture cache $key: $e');
+    }
+  }
+
+  static Future<String?> _readCache(String key) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString(_cacheKey(key));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _extractError(http.Response response, String fallback) {
+    try {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is Map && decoded['message'] != null) {
+        return decoded['message'].toString();
+      }
+      if (decoded is Map && decoded['error'] != null) {
+        return decoded['error'].toString();
+      }
+    } catch (_) {}
+    return '$fallback (HTTP ${response.statusCode})';
+  }
+
+  static Future<ApiResult<dynamic>> _getWithCache(
+    String endpoint,
+    String cacheKey, {
+    bool allowEmpty204 = false,
+  }) async {
+    final url = Uri.parse('${AppConstants.baseUrl}$endpoint');
+    try {
+      final response = await http.get(url, headers: _headers()).timeout(const Duration(seconds: 7));
+      if (allowEmpty204 && response.statusCode == 204) {
+        await _writeCache(cacheKey, '');
+        return const ApiResult(data: null);
+      }
+      if (response.statusCode == 200) {
+        final raw = utf8.decode(response.bodyBytes);
+        await _writeCache(cacheKey, raw);
+        if (raw.trim().isEmpty) {
+          return const ApiResult(data: null);
+        }
+        return ApiResult(data: jsonDecode(raw));
+      }
+      throw Exception(_extractError(response, 'Erreur lors du chargement'));
+    } catch (e) {
+      debugPrint('GET $endpoint error: $e');
+      final cached = await _readCache(cacheKey);
+      if (cached != null) {
+        if (cached.trim().isEmpty && allowEmpty204) {
+          return const ApiResult(data: null, fromCache: true);
+        }
+        if (cached.trim().isNotEmpty) {
+          return ApiResult(data: jsonDecode(cached), fromCache: true);
+        }
+      }
+      rethrow;
+    }
+  }
+
+  static Future<dynamic> _sendJson(
+    String method,
+    String endpoint, {
+    Map<String, dynamic>? body,
+  }) async {
+    final url = Uri.parse('${AppConstants.baseUrl}$endpoint');
+    final encoded = body != null ? jsonEncode(body) : null;
+    late final http.Response response;
+    try {
+      if (method == 'POST') {
+        response = await http.post(url, headers: _headers(), body: encoded).timeout(const Duration(seconds: 8));
+      } else if (method == 'PUT') {
+        response = await http.put(url, headers: _headers(), body: encoded).timeout(const Duration(seconds: 8));
+      } else if (method == 'PATCH') {
+        response = await http.patch(url, headers: _headers(), body: encoded).timeout(const Duration(seconds: 8));
+      } else {
+        throw UnsupportedError('Méthode HTTP non supportée : $method');
+      }
+    } catch (e) {
+      throw Exception('Connexion serveur impossible : $e');
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final raw = utf8.decode(response.bodyBytes);
+      return raw.trim().isEmpty ? null : jsonDecode(raw);
+    }
+    throw Exception(_extractError(response, 'Opération refusée'));
+  }
+
   // ---------------------------------------------------------------------------
-  // AUTHENTIFICATION
+  // AUTHENTIFICATION & SESSION PERSISTANTE
   // ---------------------------------------------------------------------------
   static Future<UserModel> login(String usernameOrEmail, String password) async {
     final url = Uri.parse('${AppConstants.baseUrl}/auth/login');
+    final http.Response response;
     try {
-      final response = await http
+      response = await http
           .post(
             url,
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({'username': usernameOrEmail.trim(), 'password': password}),
           )
           .timeout(const Duration(seconds: 8));
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(utf8.decode(response.bodyBytes));
-        final token = data['accessToken'] ?? data['token'];
-        _token = token;
-
-        // Sauvegarder dans SharedPreferences
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('jwt_token', token);
-        await prefs.setString('user_data', jsonEncode(data));
-
-        return UserModel.fromJson(data, token: token);
-      } else {
-        throw Exception('Identifiants invalides (HTTP ${response.statusCode})');
-      }
     } catch (e) {
-      debugPrint('API login error: $e. Using offline demo fallback.');
-      // Fallback démo intelligent si le backend est injoignable sur simulateur
-      return _generateDemoUser(usernameOrEmail);
+      debugPrint('API login network error: $e');
+      throw Exception('Impossible de joindre le serveur académique.');
+    }
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      final token = data['accessToken'] ?? data['token'];
+      if (token == null || token.toString().isEmpty) {
+        throw Exception('Réponse d\'authentification invalide.');
+      }
+      final user = UserModel.fromJson(data, token: token.toString());
+      setToken(token.toString(), username: user.username);
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('jwt_token', _token!);
+      await prefs.setString('user_data', jsonEncode(user.toJson()));
+      return user;
+    }
+
+    throw Exception(_extractError(response, 'Identifiants invalides'));
+  }
+
+  static Future<UserModel?> restoreSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedToken = prefs.getString('jwt_token');
+    final savedUserJson = prefs.getString('user_data');
+    if (savedToken == null || savedToken.isEmpty || savedUserJson == null) {
+      return null;
+    }
+
+    _token = savedToken;
+    try {
+      final cachedUser = UserModel.fromJson(jsonDecode(savedUserJson) as Map<String, dynamic>, token: savedToken);
+      _usernameScope = cachedUser.username;
+
+      // Vérifier la validité du jeton auprès de /auth/me (tolérant au mode hors-ligne)
+      final url = Uri.parse('${AppConstants.baseUrl}/auth/me');
+      try {
+        final response = await http.get(url, headers: _headers()).timeout(const Duration(seconds: 5));
+        if (response.statusCode == 200) {
+          final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+          final fresh = UserModel.fromJson(data, token: savedToken);
+          await prefs.setString('user_data', jsonEncode(fresh.toJson()));
+          return fresh;
+        }
+        if (response.statusCode == 401 || response.statusCode == 403) {
+          await logout();
+          return null;
+        }
+      } catch (_) {
+        // Hors-ligne : on restaure la session connue pour permettre la lecture du cache
+        return cachedUser;
+      }
+      return cachedUser;
+    } catch (_) {
+      await logout();
+      return null;
     }
   }
 
   static Future<void> logout() async {
-    _token = null;
     final prefs = await SharedPreferences.getInstance();
+    final prefix = 'cache_${_usernameScope ?? 'anon'}_';
+    for (final key in prefs.getKeys().toList()) {
+      if (key.startsWith(prefix)) {
+        await prefs.remove(key);
+      }
+    }
+    _token = null;
+    _usernameScope = null;
     await prefs.remove('jwt_token');
     await prefs.remove('user_data');
   }
@@ -74,457 +251,202 @@ class ApiClient {
   // ---------------------------------------------------------------------------
   // ESPACE ÉTUDIANT
   // ---------------------------------------------------------------------------
-  static Future<List<ConvocationModel>> getConvocationsEtudiant() async {
-    final url = Uri.parse('${AppConstants.baseUrl}/examens/convocations/me');
-    try {
-      final response = await http.get(url, headers: _headers()).timeout(const Duration(seconds: 6));
-      if (response.statusCode == 200) {
-        final List list = jsonDecode(utf8.decode(response.bodyBytes));
-        return list.map((item) => ConvocationModel.fromJson(item)).toList();
-      }
-    } catch (e) {
-      debugPrint('Erreur getConvocationsEtudiant: $e');
+  static Future<ApiResult<StudentProfileModel?>> getStudentProfile() async {
+    final res = await _getWithCache('/etudiants/me', 'student_profile');
+    if (res.data is Map<String, dynamic>) {
+      return ApiResult(data: StudentProfileModel.fromJson(res.data as Map<String, dynamic>), fromCache: res.fromCache);
     }
-    return _generateDemoConvocations();
+    return ApiResult(data: null, fromCache: res.fromCache);
   }
 
-  static Future<List<SeanceModel>> getEmploiDuTempsEtudiant() async {
-    final url = Uri.parse('${AppConstants.baseUrl}/etudiants/me/emploi');
-    try {
-      final response = await http.get(url, headers: _headers()).timeout(const Duration(seconds: 6));
-      if (response.statusCode == 200) {
-        final List list = jsonDecode(utf8.decode(response.bodyBytes));
-        if (list.isNotEmpty) {
-          return list.map((item) => SeanceModel.fromJson(item as Map<String, dynamic>)).toList();
-        }
-      }
-    } catch (e) {
-      debugPrint('Erreur getEmploiDuTempsEtudiant: $e');
-    }
-    return _generateDemoSeances(isStudent: true);
+  static Future<ApiResult<List<ConvocationModel>>> getConvocationsEtudiant() async {
+    final res = await _getWithCache('/examens/convocations/me', 'student_convocations');
+    final List list = (res.data as List?) ?? [];
+    return ApiResult(
+      data: list.map((item) => ConvocationModel.fromJson(item as Map<String, dynamic>)).toList(),
+      fromCache: res.fromCache,
+    );
   }
 
-  static Future<List<AbsenceModel>> getAbsencesEtudiant() async {
-    final url = Uri.parse('${AppConstants.baseUrl}/absences/me');
-    try {
-      final response = await http.get(url, headers: _headers()).timeout(const Duration(seconds: 6));
-      if (response.statusCode == 200) {
-        final Map<String, dynamic> data = jsonDecode(utf8.decode(response.bodyBytes));
-        final List synthese = data['syntheseModules'] as List? ?? [];
-        if (synthese.isNotEmpty) {
-          return synthese.map((item) => AbsenceModel(
-            moduleCode: (item['moduleCode'] ?? 'MOD') as String,
-            moduleNom: (item['moduleNom'] ?? 'Module') as String,
-            totalHeuresModule: ((item['totalHeures'] as num?)?.toInt() ?? 40),
-            heuresAbsence: ((item['heuresAbsence'] as num?)?.toInt() ?? 0),
-            nombreAbsences: ((item['absencesNonJustifiees'] as num?)?.toInt() ?? 1),
-          )).toList();
-        }
-      }
-    } catch (e) {
-      debugPrint('Erreur getAbsencesEtudiant: $e');
-    }
-    return [
-      AbsenceModel(
-        moduleCode: 'DEV-JAVA-JEE',
-        moduleNom: 'Architecture JEE & Spring Boot 3',
-        totalHeuresModule: 40,
-        heuresAbsence: 4,
-        nombreAbsences: 2,
-      ),
-      AbsenceModel(
-        moduleCode: 'MOBILE-FLUTTER',
-        moduleNom: 'Développement Mobile Cross-Platform Flutter',
-        totalHeuresModule: 32,
-        heuresAbsence: 2,
-        nombreAbsences: 1,
-      ),
-      AbsenceModel(
-        moduleCode: 'CLOUD-DEVOPS',
-        moduleNom: 'Cloud Computing & Pipelines CI/CD',
-        totalHeuresModule: 36,
-        heuresAbsence: 8, // 22.2% -> Dépassé seuil 20% !
-        nombreAbsences: 4,
-      ),
-      AbsenceModel(
-        moduleCode: 'IA-MACHINE-LEARNING',
-        moduleNom: 'Intelligence Artificielle & Deep Learning',
-        totalHeuresModule: 40,
-        heuresAbsence: 0,
-        nombreAbsences: 0,
-      ),
-    ];
+  static Future<ApiResult<List<SeanceModel>>> getEmploiDuTempsEtudiant() async {
+    final res = await _getWithCache('/etudiants/me/emploi', 'student_emploi');
+    final List list = (res.data as List?) ?? [];
+    return ApiResult(
+      data: list.map((item) => SeanceModel.fromJson(item as Map<String, dynamic>)).toList(),
+      fromCache: res.fromCache,
+    );
   }
 
-  static Future<List<Map<String, dynamic>>> getNotifications() async {
-    final url = Uri.parse('${AppConstants.baseUrl}/notifications/me');
-    try {
-      final response = await http.get(url, headers: _headers()).timeout(const Duration(seconds: 6));
-      if (response.statusCode == 200) {
-        final List list = jsonDecode(utf8.decode(response.bodyBytes));
-        return list.cast<Map<String, dynamic>>();
-      }
-    } catch (e) {
-      debugPrint('Erreur getNotifications: $e');
+  static Future<ApiResult<AbsenceBilanData>> getAbsenceBilan() async {
+    final res = await _getWithCache('/absences/me', 'student_absences');
+    if (res.data is! Map<String, dynamic>) {
+      return ApiResult(data: const AbsenceBilanData(), fromCache: res.fromCache);
     }
-    return [];
+    final data = res.data as Map<String, dynamic>;
+    final List synthese = data['syntheseModules'] as List? ?? [];
+    final List historique = data['historiqueAbsences'] as List? ?? [];
+
+    final modules = synthese.map((item) {
+      final map = item as Map<String, dynamic>;
+      return AbsenceModel(
+        moduleCode: (map['moduleCode'] ?? 'MOD').toString(),
+        moduleNom: (map['moduleNom'] ?? 'Module').toString(),
+        totalHeuresModule: (map['totalHeures'] as num?)?.toDouble() ?? 40.0,
+        heuresAbsence: (map['heuresAbsence'] as num?)?.toDouble() ?? 0.0,
+        nombreAbsences: (map['absencesNonJustifiees'] as num?)?.toInt() ?? 0,
+      );
+    }).toList();
+
+    final items = historique.map((item) => AbsenceItemModel.fromJson(item as Map<String, dynamic>)).toList();
+
+    return ApiResult(
+      data: AbsenceBilanData(
+        cumulHeuresAbsence: (data['cumulHeuresAbsence'] as num?)?.toDouble() ?? 0.0,
+        totalHeuresSemestre: (data['totalHeuresModuleSemestre'] as num?)?.toDouble() ?? 90.0,
+        pourcentageAbsence: (data['pourcentageAbsence'] as num?)?.toDouble() ?? 0.0,
+        estRadieExamen: data['estRadieExamen'] == true,
+        syntheseModules: modules,
+        historiqueAbsences: items,
+      ),
+      fromCache: res.fromCache,
+    );
+  }
+
+  static Future<void> justifierAbsenceEtudiant(int absenceId, String motif) async {
+    await _sendJson('POST', '/absences/$absenceId/justifier-etudiant', body: {'motif': motif.trim()});
+  }
+
+  static Future<ApiResult<List<NotificationModel>>> getNotifications() async {
+    final res = await _getWithCache('/notifications/me', 'notifications');
+    final List list = (res.data as List?) ?? [];
+    return ApiResult(
+      data: list.map((item) => NotificationModel.fromJson(item as Map<String, dynamic>)).toList(),
+      fromCache: res.fromCache,
+    );
   }
 
   static Future<bool> marquerNotificationLue(int id) async {
-    final url = Uri.parse('${AppConstants.baseUrl}/notifications/$id/lire');
     try {
-      final response = await http.patch(url, headers: _headers()).timeout(const Duration(seconds: 6));
-      return response.statusCode == 200;
+      await _sendJson('PATCH', '/notifications/$id/lire', body: {});
+      return true;
     } catch (e) {
       debugPrint('Erreur marquerNotificationLue: $e');
       return false;
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // ESPACE ENSEIGNANT : SURVEILLANCES & CONTRÔLE DE SALLE
-  // ---------------------------------------------------------------------------
-  static Future<List<ExamenModel>> getSurveillancesEnseignant() async {
-    final url = Uri.parse('${AppConstants.baseUrl}/examens/surveillances/me');
-    try {
-      final response = await http.get(url, headers: _headers()).timeout(const Duration(seconds: 6));
-      if (response.statusCode == 200) {
-        final List list = jsonDecode(utf8.decode(response.bodyBytes));
-        return list.map((item) => ExamenModel.fromJson(item)).toList();
-      }
-    } catch (e) {
-      debugPrint('Erreur getSurveillancesEnseignant: $e');
+  static Future<ApiResult<PfeModel?>> getMonPfe() async {
+    final res = await _getWithCache('/pfe/me', 'student_pfe', allowEmpty204: true);
+    if (res.data is Map<String, dynamic> && (res.data as Map<String, dynamic>)['id'] != null) {
+      return ApiResult(data: PfeModel.fromJson(res.data as Map<String, dynamic>), fromCache: res.fromCache);
     }
-    return _generateDemoSurveillances();
+    return ApiResult(data: null, fromCache: res.fromCache);
   }
 
-  static Future<List<ExamenAffectationModel>> getPlacesExamen(int examenId) async {
-    final url = Uri.parse('${AppConstants.baseUrl}/examens/$examenId/places');
-    try {
-      final response = await http.get(url, headers: _headers()).timeout(const Duration(seconds: 6));
-      if (response.statusCode == 200) {
-        final List list = jsonDecode(utf8.decode(response.bodyBytes));
-        return list.map((item) => ExamenAffectationModel.fromJson(item)).toList();
-      }
-    } catch (e) {
-      debugPrint('Erreur getPlacesExamen: $e');
-    }
-    return _generateDemoPlaces(examenId);
-  }
-
-  static Future<bool> updatePresenceEtudiant(int affectationId, String statut) async {
-    final url = Uri.parse('${AppConstants.baseUrl}/examens/affectations/$affectationId/presence?statut=${Uri.encodeComponent(statut)}');
-    try {
-      final response = await http.put(url, headers: _headers()).timeout(const Duration(seconds: 6));
-      return response.statusCode == 200;
-    } catch (e) {
-      debugPrint('Erreur updatePresenceEtudiant: $e');
-      return true; // Démo locale ok
-    }
-  }
-
-  static Future<List<SeanceModel>> getEmploiDuTempsEnseignant() async {
-    final url = Uri.parse('${AppConstants.baseUrl}/enseignants/me/emploi');
-    try {
-      final response = await http.get(url, headers: _headers()).timeout(const Duration(seconds: 6));
-      if (response.statusCode == 200) {
-        final List list = jsonDecode(utf8.decode(response.bodyBytes));
-        if (list.isNotEmpty) {
-          return list.map((item) => SeanceModel.fromJson(item as Map<String, dynamic>)).toList();
-        }
-      }
-    } catch (e) {
-      debugPrint('Erreur getEmploiDuTempsEnseignant: $e');
-    }
-    return _generateDemoSeances(isStudent: false);
-  }
-
-  // ---------------------------------------------------------------------------
-  // PFE & SOUTENANCES (CONSULTATION ÉTUDIANT & ENSEIGNANT)
-  // ---------------------------------------------------------------------------
-  static Future<PfeModel?> getMonPfe() async {
-    final url = Uri.parse('${AppConstants.baseUrl}/pfe/me');
-    try {
-      final response = await http.get(url, headers: _headers()).timeout(const Duration(seconds: 6));
-      if (response.statusCode == 204 || response.body.trim().isEmpty) {
-        return null;
-      }
-      if (response.statusCode == 200) {
-        final data = jsonDecode(utf8.decode(response.bodyBytes));
-        if (data is Map<String, dynamic> && data['id'] != null) {
-          return PfeModel.fromJson(data);
-        }
-      }
-    } catch (e) {
-      debugPrint('Erreur getMonPfe: $e');
-    }
-    return null;
-  }
-
-  static Future<List<PfeModel>> getMesJurys() async {
-    final url = Uri.parse('${AppConstants.baseUrl}/pfe/jurys/me');
-    try {
-      final response = await http.get(url, headers: _headers()).timeout(const Duration(seconds: 6));
-      if (response.statusCode == 200) {
-        final List list = jsonDecode(utf8.decode(response.bodyBytes));
-        return list.map((item) => PfeModel.fromJson(item as Map<String, dynamic>)).toList();
-      }
-    } catch (e) {
-      debugPrint('Erreur getMesJurys: $e');
-    }
-    return [];
-  }
-
-  // ---------------------------------------------------------------------------
-  // DONNÉES DE DÉMO ROBUSTES
-  // ---------------------------------------------------------------------------
-  static UserModel _generateDemoUser(String query) {
-    final isTeacher = query.toLowerCase().contains('prof') || query.toLowerCase().contains('alami');
-    if (isTeacher) {
-      return UserModel(
-        id: 1,
-        username: 'prof_permanent',
-        email: 'amine.alami@emsi.ma',
-        nom: 'Alami',
-        prenom: 'Amine',
-        role: 'ROLE_PROFESSEUR_PERMANENT',
-        campusNom: 'Campus Casablanca Les Orangers',
-        token: 'demo-jwt-teacher-token',
-      );
-    }
-    return UserModel(
-      id: 2,
-      username: 'etudiant',
-      email: 'anas.benjelloun@emsi.ma',
-      nom: 'Benjelloun',
-      prenom: 'Anas',
-      role: 'ROLE_ETUDIANT',
-      campusNom: 'Campus Casablanca Les Orangers',
-      token: 'demo-jwt-student-token',
+  static Future<ApiResult<List<SujetCatalogueModel>>> getSujetsPfeCatalogue() async {
+    final res = await _getWithCache('/pfe/sujets', 'pfe_catalogue');
+    final List list = (res.data as List?) ?? [];
+    return ApiResult(
+      data: list.map((item) => SujetCatalogueModel.fromJson(item as Map<String, dynamic>)).toList(),
+      fromCache: res.fromCache,
     );
   }
 
-  static List<ConvocationModel> _generateDemoConvocations() {
-    return [
-      ConvocationModel(
-        examenId: 101,
-        affectationId: 1,
-        dateExamen: '2026-12-15',
-        heureDebut: '09:00',
-        heureFin: '11:00',
-        dureeMinutes: 120,
-        moduleCode: 'DEV-JAVA-JEE',
-        moduleNom: 'Architecture JEE & Spring Boot 3',
-        salleCode: 'LAB-102',
-        campusNom: 'Campus Les Orangers',
-        numeroPlace: 7,
-        codePlace: 'Table N° 7 (Rangée B-3)',
-        surveillantPrincipalNom: 'Dr. Amine Alami',
-        consignes: 'Calculatrice non programmable autorisée. Carte d\'étudiant obligatoire.',
-        session: 'NORMALE',
-        estRadie: false,
-      ),
-      ConvocationModel(
-        examenId: 102,
-        affectationId: 2,
-        dateExamen: '2026-12-17',
-        heureDebut: '14:00',
-        heureFin: '16:00',
-        dureeMinutes: 120,
-        moduleCode: 'MOBILE-FLUTTER',
-        moduleNom: 'Développement Mobile Cross-Platform Flutter',
-        salleCode: 'AMPHI-A',
-        campusNom: 'Campus Les Orangers',
-        numeroPlace: 14,
-        codePlace: 'Table N° 14 (Rangée C-2)',
-        surveillantPrincipalNom: 'Pr. Hanae Sbai',
-        consignes: 'Épreuve sur table & QCM. Aucun document autorisé.',
-        session: 'NORMALE',
-        estRadie: false,
-      ),
-      ConvocationModel(
-        examenId: 103,
-        affectationId: 3,
-        dateExamen: '2026-12-19',
-        heureDebut: '09:00',
-        heureFin: '11:00',
-        dureeMinutes: 120,
-        moduleCode: 'CLOUD-DEVOPS',
-        moduleNom: 'Cloud Computing & Pipelines CI/CD',
-        salleCode: 'SALLE-204',
-        campusNom: 'Campus Les Orangers',
-        numeroPlace: 0,
-        codePlace: 'NON ATTRIBUÉE',
-        surveillantPrincipalNom: 'Dr. Yassine Kadiri',
-        consignes: 'Radiation pour dépassement du seuil de 20% d\'absences.',
-        session: 'NORMALE',
-        estRadie: true,
-      ),
-    ];
+  static Future<PfeModel> choisirSujetCatalogue(int sujetId) async {
+    final res = await _sendJson('POST', '/pfe/sujets/$sujetId/choisir', body: {});
+    return PfeModel.fromJson(res as Map<String, dynamic>);
   }
 
-  static List<ExamenModel> _generateDemoSurveillances() {
-    return [
-      ExamenModel(
-        id: 101,
-        dateExamen: '2026-12-15',
-        heureDebut: '09:00',
-        heureFin: '11:00',
-        dureeMinutes: 120,
-        session: 'NORMALE',
-        moduleCode: 'DEV-JAVA-JEE',
-        moduleIntitule: 'Architecture JEE & Spring Boot 3',
-        groupeCode: '5IIR-G1',
-        salleCode: 'LAB-102',
-        campusNom: 'Campus Les Orangers',
-        surveillantPrincipalNom: 'Dr. Amine Alami',
-        consignes: 'Vérifier la disposition des tables 1 sur 2.',
-      ),
-      ExamenModel(
-        id: 104,
-        dateExamen: '2026-12-18',
-        heureDebut: '09:00',
-        heureFin: '11:00',
-        dureeMinutes: 120,
-        session: 'NORMALE',
-        moduleCode: 'BD-ORACLE',
-        moduleIntitule: 'Administration Base de Données Avancée',
-        groupeCode: '4IIR-G2',
-        salleCode: 'SALLE-301',
-        campusNom: 'Campus Les Orangers',
-        surveillantPrincipalNom: 'Dr. Amine Alami',
-        consignes: 'Épreuve fermée. Calculatrices interdites.',
-      ),
-    ];
+  static Future<PfeModel> soumettreSujetStage({
+    required String titre,
+    required String entrepriseAccueil,
+    required String resume,
+    String? technologiesCles,
+  }) async {
+    final res = await _sendJson('POST', '/pfe/me', body: {
+      'titre': titre.trim(),
+      'entrepriseAccueil': entrepriseAccueil.trim(),
+      'resume': resume.trim(),
+      if (technologiesCles != null && technologiesCles.trim().isNotEmpty) 'technologiesCles': technologiesCles.trim(),
+    });
+    return PfeModel.fromJson(res as Map<String, dynamic>);
   }
 
-  static List<ExamenAffectationModel> _generateDemoPlaces(int examenId) {
-    return [
-      ExamenAffectationModel(
-        id: 1,
-        examenId: examenId,
-        etudiantId: 10,
-        etudiantNom: 'Benjelloun',
-        etudiantPrenom: 'Anas',
-        etudiantMatricule: 'EMSI-2026-001',
-        etudiantEmail: 'anas.benjelloun@emsi.ma',
-        groupeCode: '5IIR-G1',
-        numeroPlace: 1,
-        codePlace: 'Table N° 1 (Rangée A-1)',
-        statutPresence: 'CONVOQUE',
-        notifie: true,
-        estRadie: false,
-      ),
-      ExamenAffectationModel(
-        id: 2,
-        examenId: examenId,
-        etudiantId: 11,
-        etudiantNom: 'El Amrani',
-        etudiantPrenom: 'Salma',
-        etudiantMatricule: 'EMSI-2026-002',
-        etudiantEmail: 'salma.amrani@emsi.ma',
-        groupeCode: '5IIR-G1',
-        numeroPlace: 2,
-        codePlace: 'Table N° 2 (Rangée A-2)',
-        statutPresence: 'PRESENT',
-        notifie: true,
-        estRadie: false,
-      ),
-      ExamenAffectationModel(
-        id: 3,
-        examenId: examenId,
-        etudiantId: 12,
-        etudiantNom: 'Chraibi',
-        etudiantPrenom: 'Mehdi',
-        etudiantMatricule: 'EMSI-2026-003',
-        etudiantEmail: 'mehdi.chraibi@emsi.ma',
-        groupeCode: '5IIR-G1',
-        numeroPlace: 3,
-        codePlace: 'Table N° 3 (Rangée A-3)',
-        statutPresence: 'ABSENT',
-        notifie: true,
-        estRadie: false,
-      ),
-      ExamenAffectationModel(
-        id: 4,
-        examenId: examenId,
-        etudiantId: 13,
-        etudiantNom: 'Bennani',
-        etudiantPrenom: 'Zineb',
-        etudiantMatricule: 'EMSI-2026-004',
-        etudiantEmail: 'zineb.bennani@emsi.ma',
-        groupeCode: '5IIR-G1',
-        numeroPlace: 4,
-        codePlace: 'Table N° 4 (Rangée B-1)',
-        statutPresence: 'CONVOQUE',
-        notifie: true,
-        estRadie: true,
-      ),
-    ];
+  // ---------------------------------------------------------------------------
+  // ESPACE ENSEIGNANT : PROFIL, COURS, SURVEILLANCES & JURYS PFE
+  // ---------------------------------------------------------------------------
+  static Future<ApiResult<TeacherProfileModel?>> getTeacherProfile() async {
+    final res = await _getWithCache('/enseignants/me', 'teacher_profile');
+    if (res.data is Map<String, dynamic>) {
+      return ApiResult(data: TeacherProfileModel.fromJson(res.data as Map<String, dynamic>), fromCache: res.fromCache);
+    }
+    return ApiResult(data: null, fromCache: res.fromCache);
   }
 
-  static List<SeanceModel> _generateDemoSeances({required bool isStudent}) {
-    return [
-      SeanceModel(
-        id: 1,
-        jour: 'LUNDI',
-        heureDebut: '08:30',
-        heureFin: '11:30',
-        moduleCode: 'DEV-JAVA-JEE',
-        moduleIntitule: 'Spring Boot 3 & Clean Architecture',
-        salleCode: 'LAB-102',
-        enseignantNom: 'Dr. Amine Alami',
-        groupeCode: '5IIR-G1',
-        typeSeance: 'COURS',
-      ),
-      SeanceModel(
-        id: 2,
-        jour: 'LUNDI',
-        heureDebut: '14:00',
-        heureFin: '17:00',
-        moduleCode: 'MOBILE-FLUTTER',
-        moduleIntitule: 'Flutter 3 & Provider Architecture',
-        salleCode: 'LAB-104',
-        enseignantNom: 'Pr. Hanae Sbai',
-        groupeCode: '5IIR-G1',
-        typeSeance: 'TP',
-      ),
-      SeanceModel(
-        id: 3,
-        jour: 'MARDI',
-        heureDebut: '09:00',
-        heureFin: '12:00',
-        moduleCode: 'CLOUD-DEVOPS',
-        moduleIntitule: 'Docker, Kubernetes & CI/CD Pipelines',
-        salleCode: 'AMPHI-B',
-        enseignantNom: 'Dr. Yassine Kadiri',
-        groupeCode: '5IIR-G1',
-        typeSeance: 'COURS',
-      ),
-      SeanceModel(
-        id: 4,
-        jour: 'MERCREDI',
-        heureDebut: '14:00',
-        heureFin: '17:00',
-        moduleCode: 'IA-MACHINE-LEARNING',
-        moduleIntitule: 'Deep Learning & Vision par Ordinateur',
-        salleCode: 'LAB-102',
-        enseignantNom: 'Dr. Nadia Berrada',
-        groupeCode: '5IIR-G1',
-        typeSeance: 'TD',
-      ),
-      SeanceModel(
-        id: 5,
-        jour: 'JEUDI',
-        heureDebut: '08:30',
-        heureFin: '11:30',
-        moduleCode: 'SOLVEUR-OR-TOOLS',
-        moduleIntitule: 'Recherche Opérationnelle & Algorithmes CP-SAT',
-        salleCode: 'SALLE-204',
-        enseignantNom: 'Dr. Amine Alami',
-        groupeCode: '5IIR-G1',
-        typeSeance: 'COURS',
-      ),
-    ];
+  static Future<ApiResult<List<ExamenModel>>> getSurveillancesEnseignant() async {
+    final res = await _getWithCache('/examens/surveillances/me', 'teacher_surveillances');
+    final List list = (res.data as List?) ?? [];
+    return ApiResult(
+      data: list.map((item) => ExamenModel.fromJson(item as Map<String, dynamic>)).toList(),
+      fromCache: res.fromCache,
+    );
+  }
+
+  static Future<ApiResult<List<ExamenAffectationModel>>> getPlacesExamen(int examenId) async {
+    final res = await _getWithCache('/examens/$examenId/places', 'exam_places_$examenId');
+    final List list = (res.data as List?) ?? [];
+    return ApiResult(
+      data: list.map((item) => ExamenAffectationModel.fromJson(item as Map<String, dynamic>)).toList(),
+      fromCache: res.fromCache,
+    );
+  }
+
+  static Future<bool> updatePresenceEtudiant(int affectationId, String statut) async {
+    try {
+      await _sendJson('PUT', '/examens/affectations/$affectationId/presence?statut=${Uri.encodeComponent(statut)}');
+      return true;
+    } catch (e) {
+      debugPrint('Erreur updatePresenceEtudiant: $e');
+      return false;
+    }
+  }
+
+  static Future<ApiResult<List<SeanceModel>>> getEmploiDuTempsEnseignant() async {
+    final res = await _getWithCache('/enseignants/me/emploi', 'teacher_emploi');
+    final List list = (res.data as List?) ?? [];
+    return ApiResult(
+      data: list.map((item) => SeanceModel.fromJson(item as Map<String, dynamic>)).toList(),
+      fromCache: res.fromCache,
+    );
+  }
+
+  static Future<ApiResult<List<PfeModel>>> getMesJurys() async {
+    final res = await _getWithCache('/pfe/jurys/me', 'teacher_jurys');
+    final List list = (res.data as List?) ?? [];
+    return ApiResult(
+      data: list.map((item) => PfeModel.fromJson(item as Map<String, dynamic>)).toList(),
+      fromCache: res.fromCache,
+    );
+  }
+
+  static Future<void> evaluerPfe({
+    required int pfeId,
+    required double noteTechnique,
+    required double noteRapport,
+    required double noteDemo,
+    required double noteReponses,
+    String? commentaire,
+  }) async {
+    await _sendJson('PUT', '/pfe/$pfeId/evaluations/me', body: {
+      'noteTechnique': noteTechnique,
+      'noteRapport': noteRapport,
+      'noteDemo': noteDemo,
+      'noteReponses': noteReponses,
+      if (commentaire != null && commentaire.trim().isNotEmpty) 'commentaire': commentaire.trim(),
+    });
+  }
+
+  static Future<void> verrouillerPvPfe(int pfeId) async {
+    await _sendJson('POST', '/pfe/$pfeId/pv/verrouiller', body: {});
   }
 }

@@ -32,19 +32,26 @@ public class EnseignantServiceImpl implements EnseignantService {
     @Transactional(readOnly = true)
     public EnseignantDto getMonProfil(String emailOuUsername) {
         String targetEmail = emailOuUsername;
+        String userNom = null;
         if (emailOuUsername != null && !emailOuUsername.contains("@")) {
             java.util.Optional<ma.emsi.academic.domain.entity.Utilisateur> userOpt = utilisateurRepository.findByUsername(emailOuUsername);
             if (userOpt.isPresent()) {
                 targetEmail = userOpt.get().getEmail();
+                userNom = userOpt.get().getNom();
             }
         }
 
+        final String expectedNom = userNom;
         Enseignant enseignant = enseignantRepository.findByEmail(targetEmail)
-                .or(() -> enseignantRepository.findAll().stream().filter(e ->
-                        (emailOuUsername != null && e.getNom().toLowerCase().contains(emailOuUsername.toLowerCase())) ||
-                        (e.getEmail() != null && e.getEmail().toLowerCase().contains(emailOuUsername != null ? emailOuUsername.toLowerCase() : ""))).findFirst())
-                .orElseGet(() -> enseignantRepository.findAll().stream().findFirst()
-                        .orElseThrow(() -> new ResourceNotFoundException("Aucun enseignant configuré dans le système.")));
+                .or(() -> {
+                    if (expectedNom == null || expectedNom.isBlank()) {
+                        return java.util.Optional.empty();
+                    }
+                    return enseignantRepository.findAll().stream()
+                            .filter(e -> e.getNom() != null && e.getNom().equalsIgnoreCase(expectedNom))
+                            .findFirst();
+                })
+                .orElseThrow(() -> new ResourceNotFoundException("Profil enseignant introuvable pour : " + emailOuUsername));
 
         return mapToDto(enseignant);
     }

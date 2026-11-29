@@ -13,7 +13,7 @@ export function TimetableHeader({
   subtitle?: string;
 }) {
   const router = useRouter();
-  const { verificationReport, setMobileMenuOpen, mode, reload, busy } =
+  const { verificationReport, setMobileMenuOpen, mode, isPlanningEnabled, reload, busy } =
     useTimetable();
 
   function handleLogout() {
@@ -37,18 +37,22 @@ export function TimetableHeader({
         </div>
       </div>
       <div className="planning-header-actions">
-        <Link href="/timetable/constraints">
-          {verificationReport.conflits.length} anomalies
-        </Link>
-        {mode === "live" && (
-          <button
-            disabled={busy}
-            onClick={() => void reload()}
-            aria-label="Actualiser les données"
-          >
-            <RefreshCw size={17} />
-            <span>Actualiser</span>
-          </button>
+        {isPlanningEnabled && (
+          <>
+            <Link href="/timetable/constraints">
+              {verificationReport.conflits.length} anomalies
+            </Link>
+            {mode === "live" && (
+              <button
+                disabled={busy}
+                onClick={() => void reload()}
+                aria-label="Actualiser les données"
+              >
+                <RefreshCw size={17} />
+                <span>Actualiser</span>
+              </button>
+            )}
+          </>
         )}
         <button
           onClick={handleLogout}

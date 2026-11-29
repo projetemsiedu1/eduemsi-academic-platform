@@ -70,3 +70,21 @@ const roleLabels: Record<string, string> = {
 export function roleLabel(role: string): string {
   return roleLabels[role] ?? 'Membre de la communauté EMSI';
 }
+
+export function roleHomePath(role: string): string {
+  switch (role) {
+    case 'ROLE_ETUDIANT':
+      return '/timetable/student';
+    case 'ROLE_PROFESSEUR_PERMANENT':
+    case 'ROLE_PROFESSEUR_VACATAIRE':
+      return '/timetable/teacher';
+    case 'ROLE_RESPONSABLE_PFE':
+    case 'ROLE_RESPONSABLE_FILIERE':
+      return '/timetable/pfe';
+    case 'ROLE_SUPER_ADMIN':
+    case 'ROLE_RESPONSABLE_PLANNING':
+      return '/timetable';
+    default:
+      return '/dashboard';
+  }
+}

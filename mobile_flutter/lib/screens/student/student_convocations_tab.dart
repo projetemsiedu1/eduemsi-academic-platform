@@ -1,75 +1,105 @@
 import 'package:flutter/material.dart';
-import 'package:lottie/lottie.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants.dart';
 import '../../models/convocation_model.dart';
 import '../../providers/student_provider.dart';
+import '../../widgets/mobile_components.dart';
 
-class StudentConvocationsTab extends StatelessWidget {
+class StudentConvocationsTab extends StatefulWidget {
   const StudentConvocationsTab({super.key});
+
+  @override
+  State<StudentConvocationsTab> createState() => _StudentConvocationsTabState();
+}
+
+class _StudentConvocationsTabState extends State<StudentConvocationsTab> {
+  String _filter = 'TOUS'; // TOUS, CONVOQUE, RADIE
 
   @override
   Widget build(BuildContext context) {
     final student = Provider.of<StudentProvider>(context);
 
-    if (student.isLoading) {
+    if (student.isLoading && student.convocations.isEmpty) {
       return const Center(child: CircularProgressIndicator(color: AppConstants.primaryGreen));
     }
 
-    if (student.convocations.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              SizedBox(
-                height: 120,
-                width: 120,
-                child: Lottie.network(
-                  'https://assets2.lottiefiles.com/packages/lf20_ndj9wbwq.json',
-                  errorBuilder: (_, __, ___) => const Icon(
-                    Icons.assignment_turned_in_outlined,
-                    size: 54,
-                    color: Colors.grey,
-                  ),
+    final filtered = student.convocations.where((c) {
+      if (_filter == 'CONVOQUE') return !c.estRadie;
+      if (_filter == 'RADIE') return c.estRadie;
+      return true;
+    }).toList();
+
+    return Column(
+      children: [
+        if (student.convocations.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+            child: Row(
+              children: [
+                FilterChip(
+                  label: Text('Toutes (${student.convocations.length})'),
+                  selected: _filter == 'TOUS',
+                  showCheckmark: false,
+                  selectedColor: AppConstants.primarySoft,
+                  onSelected: (_) => setState(() => _filter = 'TOUS'),
                 ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Aucune convocation d\'examen',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppConstants.slateDark),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Vos épreuves et numéros de table apparaîtront dès que le calendrier sera publié.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
-              ),
-            ],
+                const SizedBox(width: 8),
+                FilterChip(
+                  label: Text('Convoqué (${student.convocations.where((c) => !c.estRadie).length})'),
+                  selected: _filter == 'CONVOQUE',
+                  showCheckmark: false,
+                  selectedColor: AppConstants.primarySoft,
+                  onSelected: (_) => setState(() => _filter = 'CONVOQUE'),
+                ),
+                const SizedBox(width: 8),
+                if (student.convocations.any((c) => c.estRadie))
+                  FilterChip(
+                    label: Text('Radié (${student.convocations.where((c) => c.estRadie).length})'),
+                    selected: _filter == 'RADIE',
+                    showCheckmark: false,
+                    selectedColor: const Color(0xFFFEF2F2),
+                    onSelected: (_) => setState(() => _filter = 'RADIE'),
+                  ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: RefreshIndicator(
+            color: AppConstants.primaryGreen,
+            onRefresh: student.loadData,
+            child: filtered.isEmpty
+                ? ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    children: const [
+                      SizedBox(height: 70),
+                      AcademicEmptyState(
+                        icon: Icons.assignment_turned_in_outlined,
+                        lottieUrl: 'https://assets2.lottiefiles.com/packages/lf20_ndj9wbwq.json',
+                        title: 'Aucune convocation d\'examen',
+                        subtitle: 'Vos épreuves, salles et numéros de table apparaîtront dès publication du planning.',
+                      ),
+                    ],
+                  )
+                : ListView.builder(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(16),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) => _buildConvocationCard(filtered[index]),
+                  ),
           ),
         ),
-      );
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: student.convocations.length,
-      itemBuilder: (context, index) {
-        final conv = student.convocations[index];
-        return _buildConvocationCard(context, conv, index);
-      },
+      ],
     );
   }
 
-  Widget _buildConvocationCard(BuildContext context, ConvocationModel conv, int index) {
+  Widget _buildConvocationCard(ConvocationModel conv) {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: conv.estRadie ? const Color(0xFFFECACA) : const Color(0xFFE2E8F0),
+          color: conv.estRadie ? const Color(0xFFFECACA) : AppConstants.borderGrey,
           width: conv.estRadie ? 1.5 : 1,
         ),
         boxShadow: [
@@ -83,15 +113,14 @@ class StudentConvocationsTab extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // En-tête de convocation
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
-              color: conv.estRadie ? const Color(0xFFFFF1F2) : const Color(0xFFF8FAFC),
+              color: conv.estRadie ? const Color(0xFFFFF1F2) : AppConstants.slateLight,
               borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
               border: Border(
                 bottom: BorderSide(
-                  color: conv.estRadie ? const Color(0xFFFECACA) : const Color(0xFFE2E8F0),
+                  color: conv.estRadie ? const Color(0xFFFECACA) : AppConstants.borderGrey,
                 ),
               ),
             ),
@@ -115,14 +144,10 @@ class StudentConvocationsTab extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: conv.session == 'NORMALE'
-                        ? const Color(0xFFECFDF5)
-                        : const Color(0xFFFEF3C7),
+                    color: conv.session == 'NORMALE' ? AppConstants.primarySoft : const Color(0xFFFEF3C7),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: conv.session == 'NORMALE'
-                          ? const Color(0xFFA7F3D0)
-                          : const Color(0xFFFDE68A),
+                      color: conv.session == 'NORMALE' ? const Color(0xFFA7F3D0) : const Color(0xFFFDE68A),
                     ),
                   ),
                   child: Text(
@@ -130,17 +155,13 @@ class StudentConvocationsTab extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.bold,
-                      color: conv.session == 'NORMALE'
-                          ? const Color(0xFF047857)
-                          : const Color(0xFFB45309),
+                      color: conv.session == 'NORMALE' ? const Color(0xFF047857) : const Color(0xFFB45309),
                     ),
                   ),
                 ),
               ],
             ),
           ),
-
-          // Corps de convocation
           Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -148,20 +169,14 @@ class StudentConvocationsTab extends StatelessWidget {
               children: [
                 Text(
                   conv.moduleNom,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppConstants.slateDark,
-                  ),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppConstants.slateDark),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   'Code module : ${conv.moduleCode}',
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                  style: const TextStyle(fontSize: 12, color: AppConstants.slateMuted),
                 ),
                 const SizedBox(height: 14),
-
-                // BADGE NUMÉRO DE TABLE ASSIGNÉE (AVEC PULSE & CONTRÔLE ANTI-TRICHE)
                 if (conv.estRadie)
                   Container(
                     width: double.infinity,
@@ -178,11 +193,7 @@ class StudentConvocationsTab extends StatelessWidget {
                         Expanded(
                           child: Text(
                             'NON CONVOQUÉ(E) — Radié(e) pour dépassement du seuil de 20% d\'absences.',
-                            style: TextStyle(
-                              color: Color(0xFF991B1B),
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
+                            style: TextStyle(color: Color(0xFF991B1B), fontSize: 12, fontWeight: FontWeight.bold),
                           ),
                         ),
                       ],
@@ -194,7 +205,7 @@ class StudentConvocationsTab extends StatelessWidget {
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
-                        colors: [Color(0xFFECFDF5), Color(0xFFF0FDF4)],
+                        colors: [AppConstants.primarySoft, Color(0xFFF0FDF4)],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
@@ -206,7 +217,7 @@ class StudentConvocationsTab extends StatelessWidget {
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF059669),
+                            color: AppConstants.primaryGreen,
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: const Icon(Icons.event_seat_rounded, color: Colors.white, size: 20),
@@ -228,7 +239,7 @@ class StudentConvocationsTab extends StatelessWidget {
                                     ),
                                   ),
                                   SizedBox(width: 6),
-                                  Icon(Icons.verified_rounded, size: 14, color: Color(0xFF059669)),
+                                  Icon(Icons.verified_rounded, size: 14, color: AppConstants.primaryGreen),
                                 ],
                               ),
                               const SizedBox(height: 2),
@@ -237,7 +248,7 @@ class StudentConvocationsTab extends StatelessWidget {
                                 style: const TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w800,
-                                  color: Color(0xFF0F172A),
+                                  color: AppConstants.slateDark,
                                 ),
                               ),
                             ],
@@ -246,10 +257,7 @@ class StudentConvocationsTab extends StatelessWidget {
                       ],
                     ),
                   ),
-
                 const SizedBox(height: 14),
-
-                // Détails : Horaires, Salle & Surveillant
                 Row(
                   children: [
                     Expanded(
@@ -268,7 +276,6 @@ class StudentConvocationsTab extends StatelessWidget {
                     ),
                   ],
                 ),
-
                 if (conv.surveillantPrincipalNom != null) ...[
                   const SizedBox(height: 10),
                   _buildDetailItem(
@@ -277,23 +284,18 @@ class StudentConvocationsTab extends StatelessWidget {
                     value: conv.surveillantPrincipalNom!,
                   ),
                 ],
-
                 if (conv.consignes != null && conv.consignes!.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
+                      color: AppConstants.slateLight,
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: AppConstants.borderGrey),
                     ),
                     child: Text(
-                      'ℹ️ Consignes : ${conv.consignes}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontStyle: FontStyle.italic,
-                        color: Color(0xFF475569),
-                      ),
+                      'Consignes : ${conv.consignes}',
+                      style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF475569)),
                     ),
                   ),
                 ],
@@ -311,9 +313,9 @@ class StudentConvocationsTab extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(icon, size: 14, color: const Color(0xFF64748B)),
+            Icon(icon, size: 14, color: AppConstants.slateMuted),
             const SizedBox(width: 4),
-            Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+            Text(label, style: const TextStyle(fontSize: 11, color: AppConstants.slateMuted)),
           ],
         ),
         const SizedBox(height: 3),

@@ -3,10 +3,11 @@ import 'package:provider/provider.dart';
 import '../../core/constants.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/teacher_provider.dart';
+import '../../widgets/mobile_components.dart';
 import '../auth/login_screen.dart';
-import 'teacher_timetable_tab.dart';
-import 'teacher_supervisions_tab.dart';
 import 'teacher_jurys_tab.dart';
+import 'teacher_supervisions_tab.dart';
+import 'teacher_timetable_tab.dart';
 
 class TeacherMainScreen extends StatefulWidget {
   const TeacherMainScreen({super.key});
@@ -26,22 +27,24 @@ class _TeacherMainScreenState extends State<TeacherMainScreen> {
     });
   }
 
-  final List<Widget> _tabs = const [
-    TeacherTimetableTab(),
-    TeacherSupervisionsTab(),
-    TeacherJurysTab(),
-  ];
-
-  final List<String> _titles = const [
+  static const List<String> _titles = [
     'Planning d\'Enseignement',
     'Surveillances & Contrôle',
     'Jurys & Soutenances PFE',
   ];
 
+  static const List<Widget> _tabs = [
+    TeacherTimetableTab(),
+    TeacherSupervisionsTab(),
+    TeacherJurysTab(),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final auth = Provider.of<AuthProvider>(context);
+    final teacher = Provider.of<TeacherProvider>(context);
     final user = auth.currentUser;
+    final profile = teacher.profile;
 
     return Scaffold(
       backgroundColor: AppConstants.slateLight,
@@ -60,10 +63,12 @@ class _TeacherMainScreenState extends State<TeacherMainScreen> {
               ),
             ),
             Text(
-              user?.fullName ?? 'Espace Enseignant',
-              style: TextStyle(
+              profile != null
+                  ? '${profile.fullName} · ${profile.typeContrat}'
+                  : (user?.fullName ?? 'Espace Enseignant'),
+              style: const TextStyle(
                 fontSize: 12,
-                color: Colors.grey.shade600,
+                color: AppConstants.slateMuted,
                 fontWeight: FontWeight.normal,
               ),
             ),
@@ -73,9 +78,7 @@ class _TeacherMainScreenState extends State<TeacherMainScreen> {
           IconButton(
             icon: const Icon(Icons.refresh_rounded, color: AppConstants.slateDark),
             tooltip: 'Actualiser',
-            onPressed: () {
-              Provider.of<TeacherProvider>(context, listen: false).loadData();
-            },
+            onPressed: () => teacher.loadData(),
           ),
           IconButton(
             icon: const Icon(Icons.logout_rounded, color: AppConstants.dangerRed),
@@ -90,29 +93,77 @@ class _TeacherMainScreenState extends State<TeacherMainScreen> {
           ),
         ],
       ),
-      body: _tabs[_currentIndex],
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _currentIndex,
-        onTap: (index) => setState(() => _currentIndex = index),
-        selectedItemColor: AppConstants.primaryGreen,
-        unselectedItemColor: Colors.grey.shade500,
-        selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
-        unselectedLabelStyle: const TextStyle(fontSize: 11),
-        backgroundColor: Colors.white,
-        items: const [
-          BottomNavigationBarItem(
+      body: Column(
+        children: [
+          if (teacher.isOffline) OfflineCacheBanner(onRetry: teacher.loadData),
+          if (teacher.errorMessage != null)
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFECACA)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline_rounded, size: 18, color: AppConstants.dangerRed),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      teacher.errorMessage!,
+                      style: const TextStyle(fontSize: 12, color: AppConstants.dangerRed),
+                    ),
+                  ),
+                  TextButton(onPressed: teacher.loadData, child: const Text('Réessayer')),
+                ],
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _currentIndex,
+              children: _tabs,
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _currentIndex,
+        onDestinationSelected: (index) => setState(() => _currentIndex = index),
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.calendar_month_outlined),
-            activeIcon: Icon(Icons.calendar_month_rounded),
+            selectedIcon: Icon(Icons.calendar_month_rounded),
             label: 'Mes Cours',
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.shield_outlined),
-            activeIcon: Icon(Icons.shield_rounded),
+          NavigationDestination(
+            icon: Badge.count(
+              count: teacher.supervisions.length,
+              isLabelVisible: teacher.supervisions.isNotEmpty,
+              backgroundColor: AppConstants.infoBlue,
+              child: const Icon(Icons.shield_outlined),
+            ),
+            selectedIcon: Badge.count(
+              count: teacher.supervisions.length,
+              isLabelVisible: teacher.supervisions.isNotEmpty,
+              backgroundColor: AppConstants.infoBlue,
+              child: const Icon(Icons.shield_rounded),
+            ),
             label: 'Surveillances',
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.workspace_premium_outlined),
-            activeIcon: Icon(Icons.workspace_premium_rounded),
+          NavigationDestination(
+            icon: Badge.count(
+              count: teacher.mesJurys.length,
+              isLabelVisible: teacher.mesJurys.isNotEmpty,
+              backgroundColor: Colors.deepPurple,
+              child: const Icon(Icons.workspace_premium_outlined),
+            ),
+            selectedIcon: Badge.count(
+              count: teacher.mesJurys.length,
+              isLabelVisible: teacher.mesJurys.isNotEmpty,
+              backgroundColor: Colors.deepPurple,
+              child: const Icon(Icons.workspace_premium_rounded),
+            ),
             label: 'Jurys PFE',
           ),
         ],

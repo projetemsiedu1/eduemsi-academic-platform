@@ -9,12 +9,15 @@ import ma.emsi.academic.domain.enums.TypeContrat;
 import ma.emsi.academic.dto.common.PageResponse;
 import ma.emsi.academic.dto.enseignant.CreateEnseignantRequest;
 import ma.emsi.academic.dto.enseignant.EnseignantDto;
+import ma.emsi.academic.security.SecurityUtils;
 import ma.emsi.academic.service.EnseignantService;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -30,20 +33,21 @@ public class EnseignantController {
     private final EnseignantService enseignantService;
 
     @GetMapping("/me")
+    @PreAuthorize("hasAnyRole('PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE','SUPER_ADMIN')")
     @Operation(summary = "Consulter le profil complet de l'enseignant connecté")
-    public ResponseEntity<EnseignantDto> getMonProfil(org.springframework.security.core.Authentication authentication) {
-        String username = authentication != null ? authentication.getName() : "enseignant";
-        return ResponseEntity.ok(enseignantService.getMonProfil(username));
+    public ResponseEntity<EnseignantDto> getMonProfil(Authentication authentication) {
+        return ResponseEntity.ok(enseignantService.getMonProfil(SecurityUtils.requireUsername(authentication)));
     }
 
     @GetMapping("/me/emploi")
+    @PreAuthorize("hasAnyRole('PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE','SUPER_ADMIN')")
     @Operation(summary = "Consulter l'emploi du temps officiel de l'enseignant connecté (tous ses cours et TD/TP)")
-    public ResponseEntity<List<ma.emsi.academic.dto.seance.SeanceDetailsDto>> getMonEmploiDuTemps(org.springframework.security.core.Authentication authentication) {
-        String username = authentication != null ? authentication.getName() : "enseignant";
-        return ResponseEntity.ok(enseignantService.getMonEmploiDuTemps(username));
+    public ResponseEntity<List<ma.emsi.academic.dto.seance.SeanceDetailsDto>> getMonEmploiDuTemps(Authentication authentication) {
+        return ResponseEntity.ok(enseignantService.getMonEmploiDuTemps(SecurityUtils.requireUsername(authentication)));
     }
 
     @GetMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PLANNING','RESPONSABLE_FILIERE','RESPONSABLE_PFE','RESPONSABLE_SCOLARITE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Lister les enseignants avec pagination et filtre optionnel par statut (PERMANENT, VACATAIRE)")
     public ResponseEntity<PageResponse<EnseignantDto>> getAllEnseignants(
             @RequestParam(required = false) TypeContrat typeContrat,
@@ -52,18 +56,21 @@ public class EnseignantController {
     }
 
     @GetMapping("/vacataires")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PLANNING','RESPONSABLE_FILIERE','RESPONSABLE_PFE','RESPONSABLE_SCOLARITE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Lister tous les professeurs vacataires (P1 planning)")
     public ResponseEntity<List<EnseignantDto>> getVacataires() {
         return ResponseEntity.ok(enseignantService.getEnseignantsByContrat(TypeContrat.VACATAIRE));
     }
 
     @GetMapping("/permanents")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PLANNING','RESPONSABLE_FILIERE','RESPONSABLE_PFE','RESPONSABLE_SCOLARITE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Lister tous les professeurs permanents (quota 18h)")
     public ResponseEntity<List<EnseignantDto>> getPermanents() {
         return ResponseEntity.ok(enseignantService.getEnseignantsByContrat(TypeContrat.PERMANENT));
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PLANNING','RESPONSABLE_FILIERE','RESPONSABLE_PFE','RESPONSABLE_SCOLARITE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Consulter le profil et le volume horaire d'un enseignant")
     public ResponseEntity<EnseignantDto> getEnseignantById(@PathVariable Long id) {
         return ResponseEntity.ok(enseignantService.getEnseignantById(id));

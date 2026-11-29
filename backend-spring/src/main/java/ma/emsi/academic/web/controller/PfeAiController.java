@@ -7,13 +7,13 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import ma.emsi.academic.domain.enums.StatutPfe;
 import ma.emsi.academic.dto.pfe.*;
+import ma.emsi.academic.security.SecurityUtils;
 import ma.emsi.academic.service.PfeService;
 import ma.emsi.academic.service.ai.OpenRouterAiService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -26,6 +26,12 @@ import java.util.Map;
 @Tag(name = "Gestion PFE & Intelligence Artificielle OpenRouter",
      description = "Workflow complet PFE MySQL, Catalogue sujets, Matching IA 4 membres, Grille d'évaluation EMSI /20 & PV")
 public class PfeAiController {
+
+    private static final String[] PFE_STAFF_ROLES = {
+            "ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PFE", "ROLE_RESPONSABLE_FILIERE",
+            "ROLE_RESPONSABLE_PLANNING", "ROLE_RESPONSABLE_SCOLARITE",
+            "ROLE_PROFESSEUR_PERMANENT", "ROLE_PROFESSEUR_VACATAIRE"
+    };
 
     private final OpenRouterAiService openRouterAiService;
     private final PfeService pfeService;
@@ -40,6 +46,7 @@ public class PfeAiController {
     // ================= CONSULTATION & CRUD PROJETS PFE (PERSISTANTS) =================
 
     @GetMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE','RESPONSABLE_PLANNING','RESPONSABLE_SCOLARITE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Lister tous les projets PFE avec filtre optionnel par statut")
     public ResponseEntity<List<PfeProjectDto>> listerTousLesPfe(
             @RequestParam(required = false) StatutPfe statut) {
@@ -142,9 +149,12 @@ public class PfeAiController {
     // ================= GESTION PROJET BY ID & WORKFLOW =================
 
     @GetMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE','RESPONSABLE_PLANNING','RESPONSABLE_SCOLARITE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE','ETUDIANT')")
     @Operation(summary = "Consulter le détail complet d'un projet PFE")
-    public ResponseEntity<PfeProjectDto> getPfeById(@PathVariable Long id) {
-        return ResponseEntity.ok(pfeService.getProjet(id));
+    public ResponseEntity<PfeProjectDto> getPfeById(@PathVariable Long id, Authentication authentication) {
+        String username = SecurityUtils.requireUsername(authentication);
+        boolean isStaff = SecurityUtils.hasAnyRole(authentication, PFE_STAFF_ROLES);
+        return ResponseEntity.ok(pfeService.getProjet(id, username, isStaff));
     }
 
     @PutMapping("/{id}")
@@ -192,9 +202,12 @@ public class PfeAiController {
     // ================= GRILLE D'ÉVALUATION /20 & PV DE SOUTENANCE =================
 
     @GetMapping("/{id}/evaluations")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE','RESPONSABLE_PLANNING','RESPONSABLE_SCOLARITE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE','ETUDIANT')")
     @Operation(summary = "Consulter les évaluations saisies par les membres du jury")
-    public ResponseEntity<List<EvaluationPfeDto>> getEvaluations(@PathVariable Long id) {
-        return ResponseEntity.ok(pfeService.getEvaluations(id));
+    public ResponseEntity<List<EvaluationPfeDto>> getEvaluations(@PathVariable Long id, Authentication authentication) {
+        String username = SecurityUtils.requireUsername(authentication);
+        boolean isStaff = SecurityUtils.hasAnyRole(authentication, PFE_STAFF_ROLES);
+        return ResponseEntity.ok(pfeService.getEvaluations(id, username, isStaff));
     }
 
     @PutMapping("/{id}/evaluations/me")
@@ -230,32 +243,44 @@ public class PfeAiController {
     }
 
     @GetMapping("/{id}/pv")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE','RESPONSABLE_PLANNING','RESPONSABLE_SCOLARITE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE','ETUDIANT')")
     @Operation(summary = "Consulter le Procès-Verbal de soutenance PFE")
-    public ResponseEntity<PvSoutenanceDto> getPv(@PathVariable Long id) {
-        return ResponseEntity.ok(pfeService.getPv(id));
+    public ResponseEntity<PvSoutenanceDto> getPv(@PathVariable Long id, Authentication authentication) {
+        String username = SecurityUtils.requireUsername(authentication);
+        boolean isStaff = SecurityUtils.hasAnyRole(authentication, PFE_STAFF_ROLES);
+        return ResponseEntity.ok(pfeService.getPv(id, username, isStaff));
     }
 
     // ================= OUTILS IA STATELESS & RH (CONSERVÉS) =================
 
     @PostMapping("/match-jury")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE')")
     @Operation(summary = "Matching IA OpenRouter d'un Jury PFE à 4 membres (stateless)")
     public ResponseEntity<MatchJuryResponse> matchJuryQuatreMembres(@RequestBody MatchJuryRequest request) {
         return ResponseEntity.ok(openRouterAiService.matcherJuryPfe(request, ENSEIGNANTS_FALLBACK));
     }
 
     @PostMapping("/match-jury-direct")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE')")
     @Operation(summary = "Matching IA instantané direct à partir de texte libre")
     public ResponseEntity<MatchJuryResponse> matcherJuryDirect(@RequestBody MatchJuryRequest request) {
         return ResponseEntity.ok(openRouterAiService.matcherJuryPfe(request, ENSEIGNANTS_FALLBACK));
     }
 
     @GetMapping("/enseignants")
-    @Operation(summary = "Lister un extrait d'enseignants de référence PFE")
-    public ResponseEntity<List<Map<String, String>>> listerEnseignants() {
-        return ResponseEntity.ok(ENSEIGNANTS_FALLBACK);
+    @Operation(summary = "Lister les enseignants encadrants PFE disponibles")
+    public ResponseEntity<List<Map<String, Object>>> listerEnseignants() {
+        List<Map<String, Object>> realTeachers = pfeService.listEncadrants();
+        if (!realTeachers.isEmpty()) {
+            return ResponseEntity.ok(realTeachers);
+        }
+        return ResponseEntity.ok(ENSEIGNANTS_FALLBACK.stream()
+                .map(m -> Map.<String, Object>copyOf(m))
+                .toList());
     }
 
     @GetMapping("/rh/deficits")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE')")
     @Operation(summary = "Lister les déficits d'enseignants détectés par filière")
     public ResponseEntity<List<Map<String, Object>>> listerDeficitsRh() {
         List<Map<String, Object>> deficits = List.of(
@@ -268,6 +293,7 @@ public class PfeAiController {
     }
 
     @PostMapping("/rh/analyse-cv")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE')")
     @Operation(summary = "Analyser un CV candidat et calculer l'adéquation IA avec les filières déficitaires")
     public ResponseEntity<Map<String, Object>> analyserCv(@RequestBody Map<String, String> payload) {
         String cvTexte = payload.getOrDefault("cvTexte", "");
@@ -276,20 +302,10 @@ public class PfeAiController {
     }
 
     private String extractRole(Authentication authentication) {
-        if (authentication == null || authentication.getAuthorities() == null) return null;
-        return authentication.getAuthorities().stream()
-                .map(GrantedAuthority::getAuthority)
-                .findFirst()
-                .orElse(null);
+        return SecurityUtils.extractPrimaryRole(authentication);
     }
 
     private boolean hasRole(Authentication authentication, String... roles) {
-        if (authentication == null || authentication.getAuthorities() == null) return false;
-        for (GrantedAuthority auth : authentication.getAuthorities()) {
-            for (String r : roles) {
-                if (r.equals(auth.getAuthority())) return true;
-            }
-        }
-        return false;
+        return SecurityUtils.hasAnyRole(authentication, roles);
     }
 }

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { TextField } from '@/components/ui/text-field';
-import { login, loginErrorMessage, logout } from '@/lib/auth';
+import { login, loginErrorMessage, logout, roleHomePath } from '@/lib/auth';
 
 export function LoginForm() {
   const router = useRouter();
@@ -69,7 +69,7 @@ export function LoginForm() {
 
     try {
       const user = await login(trimmedInput, password, remember);
-      router.replace(user.role === 'ROLE_RESPONSABLE_PLANNING' ? '/timetable' : '/dashboard');
+      router.replace(roleHomePath(user.role));
     } catch (error) {
       setMessage(loginErrorMessage(error));
       announceError();

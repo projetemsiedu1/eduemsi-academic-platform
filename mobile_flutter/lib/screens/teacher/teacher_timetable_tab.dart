@@ -1,130 +1,86 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants.dart';
-import '../../models/seance_model.dart';
 import '../../providers/teacher_provider.dart';
+import '../../widgets/mobile_components.dart';
 
-class TeacherTimetableTab extends StatelessWidget {
+class TeacherTimetableTab extends StatefulWidget {
   const TeacherTimetableTab({super.key});
+
+  @override
+  State<TeacherTimetableTab> createState() => _TeacherTimetableTabState();
+}
+
+class _TeacherTimetableTabState extends State<TeacherTimetableTab> {
+  late String _selectedJour;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedJour = AppConstants.todayDayName();
+  }
 
   @override
   Widget build(BuildContext context) {
     final teacher = Provider.of<TeacherProvider>(context);
+    final profile = teacher.profile;
+    final seances = teacher.getSeancesByDay(_selectedJour);
 
-    if (teacher.isLoading) {
-      return const Center(child: CircularProgressIndicator(color: AppConstants.primaryGreen));
-    }
-
-    if (teacher.seances.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.event_busy_outlined, size: 54, color: Colors.grey.shade400),
-              const SizedBox(height: 12),
-              const Text(
-                'Aucune séance d\'enseignement programmée',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppConstants.slateDark),
+    return Column(
+      children: [
+        if (profile != null)
+          AcademicProfileBanner(
+            title: profile.fullName,
+            subtitle: '${profile.grade ?? 'Enseignant EMSI'}${profile.specialite != null ? ' · ${profile.specialite}' : ''}',
+            badgeLabel: '${profile.heuresPlanifiees}h / ${profile.heuresContractuellesSemaine}h',
+            chips: [
+              BannerInfoChip(icon: Icons.badge_outlined, label: profile.typeContrat),
+              BannerInfoChip(
+                icon: Icons.calendar_today_rounded,
+                label: '${teacher.seances.length} séance(s) / sem',
               ),
+              if (teacher.supervisions.isNotEmpty)
+                BannerInfoChip(
+                  icon: Icons.shield_outlined,
+                  label: '${teacher.supervisions.length} surveillance(s)',
+                ),
             ],
           ),
+        DaySelectorBar(
+          selectedDay: _selectedJour,
+          onSelected: (jour) => setState(() => _selectedJour = jour),
+          countForDay: (jour) => teacher.getSeancesByDay(jour).length,
         ),
-      );
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: teacher.seances.length,
-      itemBuilder: (context, index) {
-        final s = teacher.seances[index];
-        return _buildSeanceCard(s);
-      },
-    );
-  }
-
-  Widget _buildSeanceCard(SeanceModel s) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: AppConstants.borderGrey),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: AppConstants.primaryGreen.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        s.jour,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: AppConstants.primaryGreen,
+        Expanded(
+          child: teacher.isLoading && teacher.seances.isEmpty
+              ? const Center(child: CircularProgressIndicator(color: AppConstants.primaryGreen))
+              : RefreshIndicator(
+                  color: AppConstants.primaryGreen,
+                  onRefresh: teacher.loadData,
+                  child: seances.isEmpty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: [
+                            const SizedBox(height: 60),
+                            AcademicEmptyState(
+                              icon: Icons.event_busy_outlined,
+                              title: 'Aucune séance le $_selectedJour',
+                              subtitle: 'Tirez vers le bas pour actualiser votre emploi du temps.',
+                            ),
+                          ],
+                        )
+                      : ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                          itemCount: seances.length,
+                          itemBuilder: (context, index) => SessionCard(
+                            seance: seances[index],
+                            showGroupInsteadOfTeacher: true,
+                          ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '${s.heureDebut} - ${s.heureFin}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                    ),
-                  ],
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.blue.shade50,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    s.groupeCode,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.blue.shade800,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              s.moduleIntitule,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: AppConstants.slateDark),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                const Icon(Icons.meeting_room_outlined, size: 14, color: Colors.grey),
-                const SizedBox(width: 4),
-                Text(
-                  'Salle : ${s.salleCode}',
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700, fontWeight: FontWeight.w600),
-                ),
-                const Spacer(),
-                Text(
-                  'Type : ${s.typeSeance}',
-                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                ),
-              ],
-            ),
-          ],
         ),
-      ),
+      ],
     );
   }
 }

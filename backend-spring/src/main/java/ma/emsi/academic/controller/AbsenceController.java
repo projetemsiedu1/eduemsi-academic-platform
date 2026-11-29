@@ -7,11 +7,14 @@ import lombok.RequiredArgsConstructor;
 import ma.emsi.academic.dto.absence.AbsenceDto;
 import ma.emsi.academic.dto.absence.EtudiantAlerteAbsenceDto;
 import ma.emsi.academic.dto.common.PageResponse;
+import ma.emsi.academic.security.SecurityUtils;
 import ma.emsi.academic.service.AbsenceService;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -28,6 +31,7 @@ public class AbsenceController {
     private final AbsenceService absenceService;
 
     @GetMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE','RESPONSABLE_PLANNING','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Lister toutes les absences enregistrées avec pagination")
     public ResponseEntity<PageResponse<AbsenceDto>> getAllAbsences(
             @PageableDefault(page = 0, size = 15, sort = "dateSeance", direction = Sort.Direction.DESC) Pageable pageable) {
@@ -35,26 +39,28 @@ public class AbsenceController {
     }
 
     @GetMapping("/me")
+    @PreAuthorize("hasAnyRole('ETUDIANT','SUPER_ADMIN')")
     @Operation(summary = "Consulter le bilan complet de ses absences et l'état de la règle des 20% (Étudiant connecté)")
-    public ResponseEntity<ma.emsi.academic.dto.absence.BilanAbsenceEtudiantDto> getMesAbsences(org.springframework.security.core.Authentication authentication) {
-        String username = authentication != null ? authentication.getName() : "etudiant";
-        return ResponseEntity.ok(absenceService.getBilanAbsencesEtudiant(username));
+    public ResponseEntity<ma.emsi.academic.dto.absence.BilanAbsenceEtudiantDto> getMesAbsences(Authentication authentication) {
+        return ResponseEntity.ok(absenceService.getBilanAbsencesEtudiant(SecurityUtils.requireUsername(authentication)));
     }
 
     @GetMapping("/etudiant/{etudiantId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE','RESPONSABLE_PLANNING','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Lister les absences d'un étudiant spécifique")
     public ResponseEntity<List<AbsenceDto>> getAbsencesByEtudiant(@PathVariable Long etudiantId) {
         return ResponseEntity.ok(absenceService.getAbsencesByEtudiant(etudiantId));
     }
 
     @GetMapping("/seuil-elimination")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE','RESPONSABLE_PLANNING','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
     @Operation(summary = "Liste des étudiants en alerte ou ayant franchi le seuil d'élimination (20% ou 18h)")
     public ResponseEntity<List<EtudiantAlerteAbsenceDto>> getEtudiantsSeuilCritique() {
         return ResponseEntity.ok(absenceService.getEtudiantsSeuilCritique());
     }
 
     @PostMapping("/enregistrer")
-    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE')")
     @Operation(summary = "Enregistrer une absence pour une séance")
     public ResponseEntity<AbsenceDto> enregistrerAbsence(@RequestBody Map<String, Object> body) {
         Long etudiantId = Long.valueOf(body.get("etudiantId").toString());
@@ -64,16 +70,21 @@ public class AbsenceController {
     }
 
     @PostMapping("/{id}/justifier-etudiant")
-    @Operation(summary = "Soumettre un motif ou certificat pour justifier une absence (Étudiant)")
+    @PreAuthorize("hasAnyRole('ETUDIANT','SUPER_ADMIN')")
+    @Operation(summary = "Soumettre un motif ou certificat pour justifier une absence (en attente de validation scolarité)")
     public ResponseEntity<AbsenceDto> deposerJustificationEtudiant(
             @PathVariable Long id,
+            Authentication authentication,
             @RequestBody Map<String, Object> body) {
-        String motif = body.getOrDefault("motif", "Certificat médical / Dispense").toString();
-        return ResponseEntity.ok(absenceService.justifierAbsence(id, motif, true));
+        String username = SecurityUtils.requireUsername(authentication);
+        boolean isSuperAdmin = SecurityUtils.hasAnyRole(authentication, "ROLE_SUPER_ADMIN");
+        Object rawMotif = body != null ? body.get("motif") : null;
+        String motif = rawMotif != null ? rawMotif.toString() : "";
+        return ResponseEntity.ok(absenceService.soumettreJustificationEtudiant(id, username, isSuperAdmin, motif));
     }
 
     @PatchMapping("/{id}/justifier")
-    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE')")
     @Operation(summary = "Justifier ou requalifier une absence d'étudiant avec motif")
     public ResponseEntity<AbsenceDto> justifierAbsence(
             @PathVariable Long id,
@@ -84,7 +95,7 @@ public class AbsenceController {
     }
 
     @DeleteMapping("/{id}")
-    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_SCOLARITE','RESPONSABLE_FILIERE')")
     @Operation(summary = "Supprimer un enregistrement d'absence erroné")
     public ResponseEntity<Void> deleteAbsence(@PathVariable Long id) {
         absenceService.deleteAbsence(id);

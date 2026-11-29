@@ -50,7 +50,7 @@ export interface ExamenAffectation {
   salleCode: string;
   numeroPlace: number;
   codePlace: string;
-  statutPresence: "CONVOQUE" | "PRESENT" | "ABSENT" | "RADIE";
+  statutPresence: "CONVOQUE" | "PRESENT" | "ABSENT" | "RADIE" | "FRAUDE_SUSPECTEE";
   notifie: boolean;
   estRadie: boolean;
 }

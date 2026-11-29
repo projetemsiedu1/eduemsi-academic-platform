@@ -46,8 +46,8 @@ class SeanceModel {
 class AbsenceModel {
   final String moduleCode;
   final String moduleNom;
-  final int totalHeuresModule;
-  final int heuresAbsence;
+  final double totalHeuresModule;
+  final double heuresAbsence;
   final int nombreAbsences;
   final bool estJustifiee;
 

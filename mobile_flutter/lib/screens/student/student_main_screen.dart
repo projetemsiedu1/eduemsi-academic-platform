@@ -3,11 +3,13 @@ import 'package:provider/provider.dart';
 import '../../core/constants.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/student_provider.dart';
+import '../../widgets/mobile_components.dart';
 import '../auth/login_screen.dart';
-import 'student_timetable_tab.dart';
-import 'student_convocations_tab.dart';
 import 'student_absences_tab.dart';
+import 'student_convocations_tab.dart';
+import 'student_notifications_tab.dart';
 import 'student_pfe_tab.dart';
+import 'student_timetable_tab.dart';
 
 class StudentMainScreen extends StatefulWidget {
   const StudentMainScreen({super.key});
@@ -27,24 +29,30 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
     });
   }
 
-  final List<Widget> _tabs = const [
-    StudentTimetableTab(),
-    StudentConvocationsTab(),
-    StudentAbsencesTab(),
-    StudentPfeTab(),
-  ];
-
-  final List<String> _titles = const [
+  static const List<String> _titles = [
     'Emploi du Temps',
     'Convocations & Tables',
     'Suivi des Absences (20%)',
     'Mon PFE & Soutenance',
+    'Notifications Scolarité',
   ];
 
   @override
   Widget build(BuildContext context) {
     final auth = Provider.of<AuthProvider>(context);
+    final student = Provider.of<StudentProvider>(context);
     final user = auth.currentUser;
+    final unread = student.unreadNotificationsCount;
+
+    final tabs = [
+      const StudentTimetableTab(),
+      const StudentConvocationsTab(),
+      const StudentAbsencesTab(),
+      const StudentPfeTab(),
+      StudentNotificationsTab(
+        onNavigateToTab: (idx) => setState(() => _currentIndex = idx),
+      ),
+    ];
 
     return Scaffold(
       backgroundColor: AppConstants.slateLight,
@@ -63,10 +71,12 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
               ),
             ),
             Text(
-              user?.fullName ?? 'Espace Étudiant',
-              style: TextStyle(
+              student.profile?.fullName.isNotEmpty == true
+                  ? '${student.profile!.fullName}${student.profile!.codeGroupe != null ? ' · ${student.profile!.codeGroupe}' : ''}'
+                  : (user?.fullName ?? 'Espace Étudiant'),
+              style: const TextStyle(
                 fontSize: 12,
-                color: Colors.grey.shade600,
+                color: AppConstants.slateMuted,
                 fontWeight: FontWeight.normal,
               ),
             ),
@@ -74,11 +84,22 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Notifications Scolarité',
+            onPressed: () => setState(() => _currentIndex = 4),
+            icon: Badge.count(
+              count: unread,
+              isLabelVisible: unread > 0,
+              backgroundColor: AppConstants.dangerRed,
+              child: Icon(
+                _currentIndex == 4 ? Icons.notifications_rounded : Icons.notifications_outlined,
+                color: _currentIndex == 4 ? AppConstants.primaryGreen : AppConstants.slateDark,
+              ),
+            ),
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh_rounded, color: AppConstants.slateDark),
             tooltip: 'Actualiser les données',
-            onPressed: () {
-              Provider.of<StudentProvider>(context, listen: false).loadData();
-            },
+            onPressed: () => student.loadData(),
           ),
           IconButton(
             icon: const Icon(Icons.logout_rounded, color: AppConstants.dangerRed),
@@ -93,36 +114,78 @@ class _StudentMainScreenState extends State<StudentMainScreen> {
           ),
         ],
       ),
-      body: _tabs[_currentIndex],
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _currentIndex,
-        onTap: (index) => setState(() => _currentIndex = index),
-        selectedItemColor: AppConstants.primaryGreen,
-        unselectedItemColor: Colors.grey.shade500,
-        selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
-        unselectedLabelStyle: const TextStyle(fontSize: 11),
-        type: BottomNavigationBarType.fixed,
-        backgroundColor: Colors.white,
-        items: const [
-          BottomNavigationBarItem(
+      body: Column(
+        children: [
+          if (student.isOffline) OfflineCacheBanner(onRetry: student.loadData),
+          if (student.errorMessage != null)
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFECACA)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline_rounded, size: 18, color: AppConstants.dangerRed),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      student.errorMessage!,
+                      style: const TextStyle(fontSize: 12, color: AppConstants.dangerRed),
+                    ),
+                  ),
+                  TextButton(onPressed: student.loadData, child: const Text('Réessayer')),
+                ],
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _currentIndex,
+              children: tabs,
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _currentIndex,
+        onDestinationSelected: (index) => setState(() => _currentIndex = index),
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.calendar_today_outlined),
-            activeIcon: Icon(Icons.calendar_today_rounded),
+            selectedIcon: Icon(Icons.calendar_today_rounded),
             label: 'Planning',
           ),
-          BottomNavigationBarItem(
+          const NavigationDestination(
             icon: Icon(Icons.event_seat_outlined),
-            activeIcon: Icon(Icons.event_seat_rounded),
+            selectedIcon: Icon(Icons.event_seat_rounded),
             label: 'Examens',
           ),
-          BottomNavigationBarItem(
+          const NavigationDestination(
             icon: Icon(Icons.hourglass_bottom_outlined),
-            activeIcon: Icon(Icons.hourglass_bottom_rounded),
+            selectedIcon: Icon(Icons.hourglass_bottom_rounded),
             label: 'Absences',
           ),
-          BottomNavigationBarItem(
+          const NavigationDestination(
             icon: Icon(Icons.workspace_premium_outlined),
-            activeIcon: Icon(Icons.workspace_premium_rounded),
+            selectedIcon: Icon(Icons.workspace_premium_rounded),
             label: 'PFE',
+          ),
+          NavigationDestination(
+            icon: Badge.count(
+              count: unread,
+              isLabelVisible: unread > 0,
+              backgroundColor: AppConstants.dangerRed,
+              child: const Icon(Icons.notifications_outlined),
+            ),
+            selectedIcon: Badge.count(
+              count: unread,
+              isLabelVisible: unread > 0,
+              backgroundColor: AppConstants.dangerRed,
+              child: const Icon(Icons.notifications_rounded),
+            ),
+            label: 'Alertes',
           ),
         ],
       ),

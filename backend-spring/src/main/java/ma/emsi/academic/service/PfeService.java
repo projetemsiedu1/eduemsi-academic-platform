@@ -7,7 +7,7 @@ import java.util.List;
 
 public interface PfeService {
     List<PfeProjectDto> listProjets(StatutPfe statut);
-    PfeProjectDto getProjet(Long id);
+    PfeProjectDto getProjet(Long id, String username, boolean isStaff);
     PfeProjectDto updateProjet(Long id, CreatePfeProjectRequest request);
     void deleteProjet(Long id);
 
@@ -29,7 +29,8 @@ public interface PfeService {
     List<PfeProjectDto> getMesJurys(String username);
     EvaluationPfeDto enregistrerEvaluationMoi(Long pfeId, String username, EvaluationPfeRequest request);
     EvaluationPfeDto enregistrerEvaluationPourEnseignant(Long pfeId, Long enseignantId, EvaluationPfeRequest request);
-    List<EvaluationPfeDto> getEvaluations(Long pfeId);
+    List<EvaluationPfeDto> getEvaluations(Long pfeId, String username, boolean isStaff);
     PvSoutenanceDto verrouillerPv(Long pfeId, String username, boolean isSuperAdmin);
-    PvSoutenanceDto getPv(Long pfeId);
+    PvSoutenanceDto getPv(Long pfeId, String username, boolean isStaff);
+    List<java.util.Map<String, Object>> listEncadrants();
 }

@@ -1,57 +1,135 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { TimetableHeader } from "@/components/timetable/TimetableHeader";
 import { TeacherSurveillances } from "@/components/timetable/TeacherSurveillances";
 import { TeacherJurysTab, TeacherSujetsTab } from "@/components/timetable/TeacherPfeSection";
+import { ApiClient } from "@/lib/api-client";
+import type { ExamenDto } from "@/types/exams";
+import type { SeanceItem } from "@/types/student";
 import { GraduationCap, ShieldCheck, Clock, Users } from "lucide-react";
+
+interface EnseignantProfil {
+  id: number;
+  matricule: string;
+  nom: string;
+  prenom: string;
+  email: string;
+  specialite?: string;
+  grade?: string;
+  typeContrat: "PERMANENT" | "VACATAIRE" | string;
+  heuresContractuellesSemaine: number;
+  heuresPlanifiees: number;
+}
 
 export function TeacherPortalView() {
   const [activeTab, setActiveTab] = useState<"SURVEILLANCES" | "COURS" | "SUJETS" | "JURYS">("SURVEILLANCES");
+  const [profil, setProfil] = useState<EnseignantProfil | null>(null);
+  const [seances, setSeances] = useState<SeanceItem[]>([]);
+  const [surveillances, setSurveillances] = useState<ExamenDto[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    async function loadTeacherData() {
+      setLoading(true);
+      const [profRes, emploiRes, survRes] = await Promise.allSettled([
+        ApiClient.get<EnseignantProfil>("/enseignants/me"),
+        ApiClient.get<SeanceItem[]>("/enseignants/me/emploi"),
+        ApiClient.get<ExamenDto[]>("/examens/surveillances/me"),
+      ]);
+      if (!active) return;
+      if (profRes.status === "fulfilled" && profRes.value) setProfil(profRes.value);
+      if (emploiRes.status === "fulfilled" && Array.isArray(emploiRes.value)) setSeances(emploiRes.value);
+      if (survRes.status === "fulfilled" && Array.isArray(survRes.value)) setSurveillances(survRes.value);
+      setLoading(false);
+    }
+    void loadTeacherData();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const distinctGroupes = Array.from(
+    new Set(seances.map((s) => s.groupeNom).filter((g) => Boolean(g && g.trim())))
+  );
+  const plannedHours = seances.reduce((acc, s) => acc + (s.dureeMinutes || 90) / 60, 0);
+  const displayHours = profil?.heuresPlanifiees ? profil.heuresPlanifiees : plannedHours;
+  const contractHours = profil?.heuresContractuellesSemaine ?? 18;
+  const fullName = profil ? `${profil.prenom} ${profil.nom}`.trim() : "Espace Enseignant";
 
   return (
     <div className="planning-overview">
       <TimetableHeader
-        title="Espace Enseignant · Planning, Surveillances & PFE"
+        title={`Espace Enseignant · ${fullName}`}
         subtitle="Gérez vos séances de cours, surveillances d'examens, sujets PFE proposés et évaluations de jurys."
       />
 
       {/* STATS CARDS */}
-      <div className="planning-stats-grid" style={{ marginBottom: "1.5rem" }}>
-        <div className="planning-stat-card">
-          <div className="planning-stat-header">
+      <div
+        className="planning-stats-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6"
+        style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem", marginBottom: "1.5rem" }}
+      >
+        <div
+          className="planning-stat-card bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col gap-1.5"
+          style={{ backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1.15rem 1.25rem", display: "flex", flexDirection: "column", gap: "0.4rem", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}
+        >
+          <div className="planning-stat-header flex items-center justify-between text-xs font-semibold text-slate-500 uppercase tracking-wide">
             <span>Surveillances Assignées</span>
             <ShieldCheck size={20} className="text-emerald-600" />
           </div>
-          <p className="planning-stat-value" style={{ color: "#059669" }}>6 Épreuves</p>
-          <span className="planning-stat-hint">Session Normale 2026</span>
+          <p className="planning-stat-value text-2xl font-bold tracking-tight mt-1" style={{ color: "#059669", margin: "0.2rem 0 0" }}>
+            {loading ? "…" : `${surveillances.length} Épreuve(s)`}
+          </p>
+          <span className="planning-stat-hint text-xs text-slate-500">Examens sous votre contrôle</span>
         </div>
 
-        <div className="planning-stat-card">
-          <div className="planning-stat-header">
+        <div
+          className="planning-stat-card bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col gap-1.5"
+          style={{ backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1.15rem 1.25rem", display: "flex", flexDirection: "column", gap: "0.4rem", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}
+        >
+          <div className="planning-stat-header flex items-center justify-between text-xs font-semibold text-slate-500 uppercase tracking-wide">
             <span>Volume d&apos;Enseignement</span>
             <Clock size={20} className="text-emerald-600" />
           </div>
-          <p className="planning-stat-value">18h / sem</p>
-          <span className="planning-stat-hint">Contrat Permanent · Charge normale</span>
+          <p className="planning-stat-value text-2xl font-bold tracking-tight text-slate-900 mt-1" style={{ margin: "0.2rem 0 0" }}>
+            {loading ? "…" : `${displayHours}h / ${contractHours}h`}
+          </p>
+          <span className="planning-stat-hint text-xs text-slate-500">
+            Contrat {profil?.typeContrat ?? "PERMANENT"}
+          </span>
         </div>
 
-        <div className="planning-stat-card">
-          <div className="planning-stat-header">
+        <div
+          className="planning-stat-card bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col gap-1.5"
+          style={{ backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1.15rem 1.25rem", display: "flex", flexDirection: "column", gap: "0.4rem", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}
+        >
+          <div className="planning-stat-header flex items-center justify-between text-xs font-semibold text-slate-500 uppercase tracking-wide">
             <span>Groupes Pris en Charge</span>
             <Users size={20} className="text-emerald-600" />
           </div>
-          <p className="planning-stat-value">3 Groupes</p>
-          <span className="planning-stat-hint">5IIR-G1, 5IIR-G2, 4IIR-G1</span>
+          <p className="planning-stat-value text-2xl font-bold tracking-tight text-slate-900 mt-1" style={{ margin: "0.2rem 0 0" }}>
+            {loading ? "…" : `${distinctGroupes.length} Groupe(s)`}
+          </p>
+          <span className="planning-stat-hint text-xs text-slate-500">
+            {distinctGroupes.length > 0 ? distinctGroupes.join(", ") : "Aucune séance planifiée"}
+          </span>
         </div>
 
-        <div className="planning-stat-card">
-          <div className="planning-stat-header">
+        <div
+          className="planning-stat-card bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col gap-1.5"
+          style={{ backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1.15rem 1.25rem", display: "flex", flexDirection: "column", gap: "0.4rem", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}
+        >
+          <div className="planning-stat-header flex items-center justify-between text-xs font-semibold text-slate-500 uppercase tracking-wide">
             <span>Statut de Qualification</span>
             <GraduationCap size={20} className="text-emerald-600" />
           </div>
-          <p className="planning-stat-value" style={{ fontSize: "1.25rem", color: "#0f172a" }}>Docteur / Prof.</p>
-          <span className="planning-stat-hint">Génie Logiciel & Systèmes d&apos;Info</span>
+          <p className="planning-stat-value text-2xl font-bold tracking-tight text-slate-900 mt-1" style={{ fontSize: "1.2rem", color: "#0f172a", margin: "0.2rem 0 0" }}>
+            {profil?.grade || "Enseignant EMSI"}
+          </p>
+          <span className="planning-stat-hint text-xs text-slate-500">
+            {profil?.specialite || "Corps enseignant"}
+          </span>
         </div>
       </div>
 
@@ -89,7 +167,7 @@ export function TeacherPortalView() {
             cursor: "pointer",
           }}
         >
-          Planning des Cours Enseignés
+          Planning des Cours Enseignés ({seances.length})
         </button>
         <button
           onClick={() => setActiveTab("SUJETS")}
@@ -134,56 +212,49 @@ export function TeacherPortalView() {
       {activeTab === "COURS" && (
         <div style={{ backgroundColor: "var(--surface)", borderRadius: "0.75rem", border: "1px solid var(--border)", padding: "1.5rem" }}>
           <h3 style={{ fontSize: "1.1rem", fontWeight: 700, marginBottom: "1rem" }}>
-            Planning Hebdomadaire d&apos;Enseignement (Dr. Amine Alami)
+            Planning Hebdomadaire d&apos;Enseignement ({fullName})
           </h3>
-          <div style={{ overflowX: "auto" }}>
-            <table className="planning-table" style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr>
-                  <th>Jour</th>
-                  <th>Horaires</th>
-                  <th>Module</th>
-                  <th>Groupe</th>
-                  <th>Salle & Campus</th>
-                  <th>Type</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>Lundi</strong></td>
-                  <td>08:30 - 11:30</td>
-                  <td>Architecture JEE & Spring Boot 3</td>
-                  <td>5IIR-G1</td>
-                  <td>LAB-102 (Les Orangers)</td>
-                  <td><span className="badge badge-cours">COURS</span></td>
-                </tr>
-                <tr>
-                  <td><strong>Mardi</strong></td>
-                  <td>14:00 - 17:00</td>
-                  <td>Architecture Microservices & Cloud</td>
-                  <td>5IIR-G2</td>
-                  <td>LAB-103 (Les Orangers)</td>
-                  <td><span className="badge badge-tp">TP</span></td>
-                </tr>
-                <tr>
-                  <td><strong>Mercredi</strong></td>
-                  <td>08:30 - 11:30</td>
-                  <td>Algorithmique Avancée & Optimisation</td>
-                  <td>4IIR-G1</td>
-                  <td>AMPHI-A (Les Orangers)</td>
-                  <td><span className="badge badge-cours">COURS</span></td>
-                </tr>
-                <tr>
-                  <td><strong>Jeudi</strong></td>
-                  <td>08:30 - 11:30</td>
-                  <td>Recherche Opérationnelle & Solveurs CP-SAT</td>
-                  <td>5IIR-G1</td>
-                  <td>SALLE-204 (Les Orangers)</td>
-                  <td><span className="badge badge-cours">COURS</span></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          {loading ? (
+            <p style={{ color: "var(--muted)", fontSize: "0.875rem" }}>Chargement de vos séances...</p>
+          ) : seances.length === 0 ? (
+            <p style={{ color: "var(--muted)", fontSize: "0.875rem" }}>
+              Aucune séance d&apos;enseignement planifiée pour le moment.
+            </p>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table className="planning-table">
+                <thead>
+                  <tr>
+                    <th>Jour</th>
+                    <th>Horaires</th>
+                    <th>Module</th>
+                    <th>Groupe</th>
+                    <th>Salle & Campus</th>
+                    <th>Type</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {seances.map((s) => {
+                    const isTp = s.typeSalle === "LI_PC" || s.typeSalle === "LR_RESEAUX";
+                    return (
+                      <tr key={s.id}>
+                        <td><strong>{s.jourSemaine}</strong></td>
+                        <td>{s.horaireDebut?.substring(0, 5)} - {s.horaireFin?.substring(0, 5)}</td>
+                        <td>{s.elementModuleIntitule || s.moduleNom}</td>
+                        <td>{s.groupeNom}</td>
+                        <td>{s.salleCode}{s.campusNom ? ` (${s.campusNom})` : ""}</td>
+                        <td>
+                          <span className={`badge ${isTp ? "badge-tp" : "badge-cours"}`}>
+                            {isTp ? "TP" : "COURS"}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>

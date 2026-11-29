@@ -21,7 +21,9 @@ import org.springframework.transaction.annotation.Transactional;
 import ma.emsi.academic.domain.entity.Utilisateur;
 import ma.emsi.academic.dto.absence.BilanAbsenceEtudiantDto;
 import ma.emsi.academic.dto.absence.BilanAbsenceEtudiantDto.ModuleAbsenceSyntheseDto;
+import ma.emsi.academic.exception.BadRequestException;
 import ma.emsi.academic.repository.UtilisateurRepository;
+import org.springframework.security.access.AccessDeniedException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -41,9 +43,7 @@ public class AbsenceServiceImpl implements AbsenceService {
     private final SeanceRepository seanceRepository;
     private final UtilisateurRepository utilisateurRepository;
 
-    @Override
-    @Transactional(readOnly = true)
-    public BilanAbsenceEtudiantDto getBilanAbsencesEtudiant(String emailOuUsername) {
+    private Etudiant resolveEtudiant(String emailOuUsername) {
         String targetEmail = emailOuUsername;
         if (emailOuUsername != null && !emailOuUsername.contains("@")) {
             Optional<Utilisateur> userOpt = utilisateurRepository.findByUsername(emailOuUsername);
@@ -51,10 +51,14 @@ public class AbsenceServiceImpl implements AbsenceService {
                 targetEmail = userOpt.get().getEmail();
             }
         }
+        return etudiantRepository.findByEmail(targetEmail)
+                .orElseThrow(() -> new ResourceNotFoundException("Étudiant introuvable pour : " + emailOuUsername));
+    }
 
-        Etudiant etudiant = etudiantRepository.findByEmail(targetEmail)
-                .orElseGet(() -> etudiantRepository.findAll().stream().findFirst()
-                        .orElseThrow(() -> new ResourceNotFoundException("Étudiant introuvable pour : " + emailOuUsername)));
+    @Override
+    @Transactional(readOnly = true)
+    public BilanAbsenceEtudiantDto getBilanAbsencesEtudiant(String emailOuUsername) {
+        Etudiant etudiant = resolveEtudiant(emailOuUsername);
 
         List<Absence> absences = absenceRepository.findByEtudiantId(etudiant.getId());
         List<AbsenceDto> absenceDtos = absences.stream().map(this::mapToDto).toList();
@@ -210,6 +214,34 @@ public class AbsenceServiceImpl implements AbsenceService {
 
         Absence saved = absenceRepository.save(absence);
         recalculerCumul(etudiant);
+        return mapToDto(saved);
+    }
+
+    @Override
+    @Transactional
+    public AbsenceDto soumettreJustificationEtudiant(Long absenceId, String username, boolean isSuperAdmin, String motif) {
+        Absence absence = absenceRepository.findById(absenceId)
+                .orElseThrow(() -> new ResourceNotFoundException("Absence introuvable avec l'identifiant : " + absenceId));
+
+        if (!isSuperAdmin) {
+            Etudiant caller = resolveEtudiant(username);
+            if (!absence.getEtudiant().getId().equals(caller.getId())) {
+                throw new AccessDeniedException("Vous ne pouvez justifier que vos propres absences.");
+            }
+        }
+
+        String cleanedMotif = motif != null ? motif.trim() : "";
+        if (cleanedMotif.isEmpty()) {
+            throw new BadRequestException("Veuillez préciser un motif ou une référence de certificat.");
+        }
+
+        // Ne jamais valider ni lever la radiation avant validation explicite par la Scolarité.
+        absence.setMotifJustification(cleanedMotif);
+        absence.setDateJustification(LocalDate.now());
+        absence.setValideParScolarite(false);
+        absence.setStatut(StatutAbsence.ABSENT_NON_JUSTIFIE);
+
+        Absence saved = absenceRepository.save(absence);
         return mapToDto(saved);
     }
 

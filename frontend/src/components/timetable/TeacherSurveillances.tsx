@@ -3,13 +3,13 @@
 import { useEffect, useState } from "react";
 import { ApiClient } from "@/lib/api-client";
 import { Modal } from "@/components/ui/modal";
-import type { ExamenDto, ExamenAffectationDto } from "@/types/exams";
+import type { ExamenDto, ExamenAffectation } from "@/types/exams";
 
 export function TeacherSurveillances() {
   const [surveillances, setSurveillances] = useState<ExamenDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedExamen, setSelectedExamen] = useState<ExamenDto | null>(null);
-  const [places, setPlaces] = useState<ExamenAffectationDto[]>([]);
+  const [places, setPlaces] = useState<ExamenAffectation[]>([]);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
@@ -33,7 +33,7 @@ export function TeacherSurveillances() {
     setSelectedExamen(examen);
     setLoadingPlaces(true);
     try {
-      const data = await ApiClient.get<ExamenAffectationDto[]>(`/examens/${examen.id}/places`);
+      const data = await ApiClient.get<ExamenAffectation[]>(`/examens/${examen.id}/places`);
       setPlaces(data || []);
     } catch {
       setPlaces([]);
@@ -42,7 +42,7 @@ export function TeacherSurveillances() {
     }
   }
 
-  async function updatePresence(affectationId: number, statut: string) {
+  async function updatePresence(affectationId: number, statut: ExamenAffectation["statutPresence"]) {
     setUpdatingId(affectationId);
     try {
       await ApiClient.put(`/examens/affectations/${affectationId}/presence?statut=${encodeURIComponent(statut)}`, {});
@@ -128,7 +128,7 @@ export function TeacherSurveillances() {
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
                   <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#059669", textTransform: "uppercase" }}>
-                    {ex.moduleCode} · Session {ex.session}
+                    {ex.codeModule} · Session {ex.session}
                   </span>
                   <span
                     style={{
@@ -140,14 +140,14 @@ export function TeacherSurveillances() {
                       color: "#334155",
                     }}
                   >
-                    Salle {ex.salleCode}
+                    Salle {ex.codeSalle}
                   </span>
                 </div>
                 <h4 style={{ margin: "0.2rem 0", fontSize: "1rem", fontWeight: 700, color: "#0f172a" }}>
-                  {ex.moduleIntitule}
+                  {ex.intituleModule}
                 </h4>
                 <p style={{ fontSize: "0.8rem", color: "#64748b", margin: "0.25rem 0 0.75rem" }}>
-                  Groupe : <strong>{ex.groupeCode}</strong> · Date : <strong>{ex.dateExamen}</strong> ({ex.heureDebut?.substring(0, 5)} - {ex.heureFin?.substring(0, 5)})
+                  Groupe : <strong>{ex.codeGroupe}</strong> · Date : <strong>{ex.dateExamen}</strong> ({ex.heureDebut?.substring(0, 5)} - {ex.heureFin?.substring(0, 5)})
                 </p>
               </div>
 
@@ -185,12 +185,12 @@ export function TeacherSurveillances() {
         <Modal
           open={Boolean(selectedExamen)}
           onClose={() => setSelectedExamen(null)}
-          title={`Contrôle Anti-Triche & Plan de Table · ${selectedExamen.moduleCode}`}
+          title={`Contrôle Anti-Triche & Plan de Table · ${selectedExamen.codeModule}`}
         >
           <div style={{ padding: "1.5rem" }}>
             <div style={{ marginBottom: "1rem", padding: "0.75rem 1rem", backgroundColor: "#f0fdf4", borderRadius: "0.5rem", border: "1px solid #bbf7d0" }}>
               <p style={{ margin: 0, fontSize: "0.85rem", color: "#166534", fontWeight: 600 }}>
-                Salle : {selectedExamen.salleCode} · Date : {selectedExamen.dateExamen} ({selectedExamen.heureDebut?.substring(0, 5)} - {selectedExamen.heureFin?.substring(0, 5)})
+                Salle : {selectedExamen.codeSalle} · Date : {selectedExamen.dateExamen} ({selectedExamen.heureDebut?.substring(0, 5)} - {selectedExamen.heureFin?.substring(0, 5)})
               </p>
               <p style={{ margin: "0.25rem 0 0", fontSize: "0.75rem", color: "#15803d" }}>
                 Vérifiez la carte d&apos;étudiant et conformité de la table attribuée. Toute disposition non respectée constitue une tentative de fraude.

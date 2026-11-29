@@ -75,7 +75,7 @@ export function StudentPfeTab({ profil }: { profil: EtudiantProfil | null }) {
       const [meRes, sujetsRes, ensRes] = await Promise.allSettled([
         ApiClient.get<PfeProjectDto>("/pfe/me"),
         ApiClient.get<SujetCatalogueDto[]>("/pfe/sujets"),
-        ApiClient.get<{ content?: TeacherOption[] } | TeacherOption[]>("/enseignants?size=100"),
+        ApiClient.get<{ content?: TeacherOption[] } | TeacherOption[]>("/pfe/enseignants"),
       ]);
 
       if (meRes.status === "fulfilled") {
@@ -114,6 +114,10 @@ export function StudentPfeTab({ profil }: { profil: EtudiantProfil | null }) {
   async function handleSoumettreStage(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
+    if (!profil) {
+      setError("Action impossible en mode aperçu. Connectez-vous avec un compte étudiant officiel (ex: etudiant / Emsi@2026!) pour soumettre un sujet.");
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -129,7 +133,14 @@ export function StudentPfeTab({ profil }: { profil: EtudiantProfil | null }) {
       setPfe(created);
       setNotice("Votre sujet de stage PFE a été soumis pour validation !");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Erreur lors de la soumission du sujet.");
+      const isForbidden = err instanceof ApiError && (err.status === 403 || err.message?.includes("Access Denied"));
+      setError(
+        isForbidden
+          ? "Accès réservé : Cette action nécessite un compte étudiant officiel actif (ex: etudiant / Emsi@2026!)."
+          : err instanceof ApiError
+            ? err.message
+            : "Erreur lors de la soumission du sujet."
+      );
     } finally {
       setBusy(false);
     }
@@ -137,6 +148,10 @@ export function StudentPfeTab({ profil }: { profil: EtudiantProfil | null }) {
 
   async function handleChoisirCatalogue(sujetId: number) {
     if (busy) return;
+    if (!profil) {
+      setError("Action impossible en mode aperçu. Connectez-vous avec un compte étudiant officiel (ex: etudiant / Emsi@2026!) pour choisir un sujet du catalogue.");
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -147,7 +162,14 @@ export function StudentPfeTab({ profil }: { profil: EtudiantProfil | null }) {
       setPfe(created);
       setNotice("Sujet du catalogue sélectionné avec succès !");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Impossible de sélectionner ce sujet.");
+      const isForbidden = err instanceof ApiError && (err.status === 403 || err.message?.includes("Access Denied"));
+      setError(
+        isForbidden
+          ? "Accès réservé : Cette action nécessite un compte étudiant officiel actif (ex: etudiant / Emsi@2026!)."
+          : err instanceof ApiError
+            ? err.message
+            : "Impossible de sélectionner ce sujet."
+      );
     } finally {
       setBusy(false);
     }

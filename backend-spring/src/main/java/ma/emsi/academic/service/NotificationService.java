@@ -9,6 +9,6 @@ public interface NotificationService {
     List<NotificationDto> getNotificationsForUser(String username, String role);
     NotificationDto envoyerNotification(CreateNotificationRequest request);
     void notifierParEmail(String email, String titre, String message, String typeNotification, String lienAction);
-    NotificationDto marquerCommeLu(Long id);
+    NotificationDto marquerCommeLu(Long id, String username, String role, boolean isSuperAdmin);
     void initialiserNotificationsDefaut();
 }

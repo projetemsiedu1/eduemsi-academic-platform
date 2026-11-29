@@ -95,9 +95,25 @@ export function StudentPortalView() {
   return (
     <div className="planning-overview" style={{ padding: "1.5rem" }}>
       <TimetableHeader
-        title={`Espace Étudiant · ${profil ? `${profil.prenom} ${profil.nom}` : "Chargement..."}`}
+        title={`Espace Étudiant · ${profil ? `${profil.prenom} ${profil.nom}` : loading ? "Chargement..." : "Mode Aperçu"}`}
         subtitle="Consultez votre profil académique officiel, votre emploi du temps hebdomadaire, vos convocations d'examens et vos notifications de scolarité."
       />
+
+      {!loading && !profil && (
+        <div
+          style={{
+            backgroundColor: "#fffbeb",
+            border: "1px solid #fde68a",
+            color: "#92400e",
+            borderRadius: "0.75rem",
+            padding: "0.9rem 1.25rem",
+            marginBottom: "1.25rem",
+            fontSize: "0.875rem",
+          }}
+        >
+          <strong>Mode Aperçu (compte non étudiant) :</strong> vous êtes actuellement connecté avec un compte d&apos;administration/planification. Connectez-vous avec le compte étudiant (<code>etudiant</code> / <code>Emsi@2026!</code>) pour consulter un dossier réel et soumettre un PFE.
+        </div>
+      )}
 
       {/* BANDEAU PROFIL ÉTUDIANT */}
       {profil && (
@@ -171,47 +187,66 @@ export function StudentPortalView() {
       )}
 
       {/* STATS CARDS SYNCHRONISÉES */}
-      <div className="planning-stats-grid" style={{ marginBottom: "1.5rem" }}>
-        <div className="planning-stat-card">
-          <div className="planning-stat-header">
+      <div
+        className="planning-stats-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6"
+        style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem", marginBottom: "1.5rem" }}
+      >
+        <div
+          className="planning-stat-card bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col gap-1.5"
+          style={{ backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1.15rem 1.25rem", display: "flex", flexDirection: "column", gap: "0.4rem", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}
+        >
+          <div className="planning-stat-header flex items-center justify-between text-xs font-semibold text-slate-500 uppercase tracking-wide">
             <span>Notifications Scolarité</span>
             <Bell size={20} className={unreadNotifsCount > 0 ? "text-amber-500" : "text-emerald-600"} />
           </div>
-          <p className="planning-stat-value" style={{ color: unreadNotifsCount > 0 ? "#d97706" : "#059669" }}>
+          <p className="planning-stat-value text-2xl font-bold tracking-tight mt-1" style={{ color: unreadNotifsCount > 0 ? "#d97706" : "#059669", margin: "0.2rem 0 0" }}>
             {unreadNotifsCount} non lue(s)
           </p>
-          <span className="planning-stat-hint">{notifications.length} message(s) officiel(s)</span>
+          <span className="planning-stat-hint text-xs text-slate-500">{notifications.length} message(s) officiel(s)</span>
         </div>
 
-        <div className="planning-stat-card">
-          <div className="planning-stat-header">
+        <div
+          className="planning-stat-card bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col gap-1.5"
+          style={{ backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1.15rem 1.25rem", display: "flex", flexDirection: "column", gap: "0.4rem", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}
+        >
+          <div className="planning-stat-header flex items-center justify-between text-xs font-semibold text-slate-500 uppercase tracking-wide">
             <span>Séances Hebdomadaires</span>
             <Calendar size={20} className="text-emerald-600" />
           </div>
-          <p className="planning-stat-value">{seances.length} Séances</p>
-          <span className="planning-stat-hint">Planning groupe {profil?.codeGroupe || ""}</span>
+          <p className="planning-stat-value text-2xl font-bold tracking-tight text-slate-900 mt-1" style={{ margin: "0.2rem 0 0" }}>
+            {seances.length} Séances
+          </p>
+          <span className="planning-stat-hint text-xs text-slate-500">Planning groupe {profil?.codeGroupe || ""}</span>
         </div>
 
-        <div className="planning-stat-card">
-          <div className="planning-stat-header">
+        <div
+          className="planning-stat-card bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col gap-1.5"
+          style={{ backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1.15rem 1.25rem", display: "flex", flexDirection: "column", gap: "0.4rem", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}
+        >
+          <div className="planning-stat-header flex items-center justify-between text-xs font-semibold text-slate-500 uppercase tracking-wide">
             <span>Règle des 20% (Assiduité)</span>
             <AlertTriangle size={20} className={isRadie ? "text-rose-600" : "text-emerald-600"} />
           </div>
-          <p className="planning-stat-value" style={{ color: isRadie ? "#dc2626" : "#059669" }}>
+          <p className="planning-stat-value text-2xl font-bold tracking-tight mt-1" style={{ color: isRadie ? "#dc2626" : "#059669", margin: "0.2rem 0 0" }}>
             {cumulHeures}h ({tauxAbsence}%)
           </p>
-          <span className="planning-stat-hint">
+          <span className="planning-stat-hint text-xs text-slate-500">
             {isRadie ? "⚠️ Seuil de 20% dépassé : Radié(e)" : "Conforme (< 20% d'absence)"}
           </span>
         </div>
 
-        <div className="planning-stat-card">
-          <div className="planning-stat-header">
+        <div
+          className="planning-stat-card bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col gap-1.5"
+          style={{ backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1.15rem 1.25rem", display: "flex", flexDirection: "column", gap: "0.4rem", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}
+        >
+          <div className="planning-stat-header flex items-center justify-between text-xs font-semibold text-slate-500 uppercase tracking-wide">
             <span>Épreuves Convoquées</span>
             <ShieldCheck size={20} className="text-emerald-600" />
           </div>
-          <p className="planning-stat-value" style={{ color: "#059669" }}>{convocations.length} Épreuve(s)</p>
-          <span className="planning-stat-hint">Avec table anti-triche attribuée</span>
+          <p className="planning-stat-value text-2xl font-bold tracking-tight mt-1" style={{ color: "#059669", margin: "0.2rem 0 0" }}>
+            {convocations.length} Épreuve(s)
+          </p>
+          <span className="planning-stat-hint text-xs text-slate-500">Avec table anti-triche attribuée</span>
         </div>
       </div>
 

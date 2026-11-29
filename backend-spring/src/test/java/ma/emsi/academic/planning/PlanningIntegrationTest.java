@@ -184,4 +184,49 @@ class PlanningIntegrationTest {
         try {org.springframework.test.util.ReflectionTestUtils.setField(resetService,"backupDirectory",blocked.toString());http.perform(post("/api/v1/planning/reset").header("Authorization",authorization).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isBadRequest());org.junit.jupiter.api.Assertions.assertEquals(1,seances.count());}
         finally{org.springframework.test.util.ReflectionTestUtils.setField(resetService,"backupDirectory",previous);java.nio.file.Files.deleteIfExists(blocked);}
     }
+
+    @Test void securityRbacAndIdorProtectionsHoldAcrossEndpoints() throws Exception {
+        String s1 = UUID.randomUUID().toString();
+        String s2 = UUID.randomUUID().toString();
+        var otherGroup = groupes.saveAndFlush(Groupe.builder().codeGroupe("G-OTH-" + s1.substring(0, 6)).filiere(group.getFiliere()).campusFixe(campus).anneeEtude(4).effectif(25).build());
+        var student1 = students.saveAndFlush(Etudiant.builder().matricule("M1-" + s1.substring(0, 8)).nom("Student").prenom("One").email(s1 + "@example.invalid").groupe(group).totalHeuresModuleSemestre(new java.math.BigDecimal("7.50")).build());
+        var student2 = students.saveAndFlush(Etudiant.builder().matricule("M2-" + s2.substring(0, 8)).nom("Student").prenom("Two").email(s2 + "@example.invalid").groupe(otherGroup).totalHeuresModuleSemestre(new java.math.BigDecimal("7.50")).build());
+
+        var user1 = users.saveAndFlush(Utilisateur.builder().username("u-" + s1.substring(0, 8)).email(s1 + "@example.invalid").nom("Student").prenom("One").passwordHash("unused").role(RoleEnum.ROLE_ETUDIANT).campus(campus).build());
+        String student1Bearer = "Bearer " + tokens.generateToken(CustomUserDetails.build(user1));
+        String unlinkedStudentBearer = bearer(RoleEnum.ROLE_ETUDIANT);
+
+        var session = seances.saveAndFlush(Seance.builder().groupe(group).salle(room).enseignant(teacher).elementModule(element).jourSemaine(JourSemaine.LUNDI).numeroCreneau(CreneauHoraire.S1_08H30).build());
+        var abs1 = absenceService.enregistrerAbsence(student1.getId(), session.getId(), "Non justifiée");
+        var abs2 = absenceService.enregistrerAbsence(student2.getId(), session.getId(), "Non justifiée");
+
+        // 1. Etudiant ne peut pas lister tous les etudiants, consulter un dossier tiers ni un autre groupe
+        http.perform(get("/api/v1/etudiants").header("Authorization", student1Bearer)).andExpect(status().isForbidden());
+        http.perform(get("/api/v1/etudiants/" + student2.getId()).header("Authorization", student1Bearer)).andExpect(status().isForbidden());
+        http.perform(get("/api/v1/etudiants/groupe/" + otherGroup.getId()).header("Authorization", student1Bearer)).andExpect(status().isForbidden());
+        http.perform(get("/api/v1/etudiants/groupe/" + group.getId()).header("Authorization", student1Bearer)).andExpect(status().isOk());
+
+        // 2. Compte nouvellement inscrit sans dossier Etudiant recoit 404 au lieu des donnees d'un autre etudiant
+        http.perform(get("/api/v1/etudiants/me").header("Authorization", unlinkedStudentBearer)).andExpect(status().isNotFound());
+        http.perform(get("/api/v1/absences/me").header("Authorization", unlinkedStudentBearer)).andExpect(status().isNotFound());
+
+        // 3. Etudiant bloque sur endpoints absences/examens/enseignants/PFE-IA reserves au personnel
+        http.perform(get("/api/v1/absences").header("Authorization", student1Bearer)).andExpect(status().isForbidden());
+        http.perform(get("/api/v1/absences/etudiant/" + student2.getId()).header("Authorization", student1Bearer)).andExpect(status().isForbidden());
+        http.perform(get("/api/v1/absences/seuil-elimination").header("Authorization", student1Bearer)).andExpect(status().isForbidden());
+        http.perform(get("/api/v1/enseignants").header("Authorization", student1Bearer)).andExpect(status().isForbidden());
+        http.perform(get("/api/v1/examens").header("Authorization", student1Bearer)).andExpect(status().isForbidden());
+        http.perform(get("/api/v1/examens/convocations/etudiant/" + student2.getId()).header("Authorization", student1Bearer)).andExpect(status().isForbidden());
+        http.perform(get("/api/v1/pfe").header("Authorization", student1Bearer)).andExpect(status().isForbidden());
+        http.perform(get("/api/v1/pfe/rh/deficits").header("Authorization", student1Bearer)).andExpect(status().isForbidden());
+        http.perform(post("/api/v1/planning/matching-pfe-ia").header("Authorization", student1Bearer).contentType(MediaType.APPLICATION_JSON).content("{\"sujet\":\"Test\"}")).andExpect(status().isForbidden());
+
+        // 4. IDOR et auto-validation sur justifier-etudiant bloques :
+        http.perform(post("/api/v1/absences/" + abs2.getId() + "/justifier-etudiant").header("Authorization", student1Bearer).contentType(MediaType.APPLICATION_JSON).content("{\"motif\":\"Fraude\"}")).andExpect(status().isForbidden());
+        http.perform(post("/api/v1/absences/" + abs1.getId() + "/justifier-etudiant").header("Authorization", student1Bearer).contentType(MediaType.APPLICATION_JSON).content("{\"motif\":\"Certificat médical\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.valideParScolarite").value(false))
+                .andExpect(jsonPath("$.statut").value("ABSENT_NON_JUSTIFIE"));
+        var refreshed = students.findById(student1.getId()).orElseThrow();
+        org.junit.jupiter.api.Assertions.assertTrue(refreshed.getEstRadieExamen());
+    }
 }

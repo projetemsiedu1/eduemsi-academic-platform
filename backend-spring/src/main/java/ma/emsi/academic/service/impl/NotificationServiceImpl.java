@@ -10,6 +10,7 @@ import ma.emsi.academic.repository.NotificationRepository;
 import ma.emsi.academic.service.NotificationService;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -72,9 +73,19 @@ public class NotificationServiceImpl implements NotificationService {
 
     @Override
     @Transactional
-    public NotificationDto marquerCommeLu(Long id) {
+    public NotificationDto marquerCommeLu(Long id, String username, String role, boolean isSuperAdmin) {
         Notification notification = notificationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Notification introuvable avec l'id : " + id));
+        if (!isSuperAdmin) {
+            String targetUser = notification.getDestinataireUsername();
+            String targetRole = notification.getDestinataireRole();
+            if (targetUser != null && !targetUser.equalsIgnoreCase(username)) {
+                throw new AccessDeniedException("Vous ne pouvez pas modifier la notification d'un autre utilisateur.");
+            }
+            if (targetUser == null && targetRole != null && !targetRole.equals(role)) {
+                throw new AccessDeniedException("Cette notification ne s'adresse pas à votre rôle.");
+            }
+        }
         notification.setLu(true);
         Notification saved = notificationRepository.save(notification);
         return toDto(saved);

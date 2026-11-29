@@ -176,6 +176,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                           // Champ Identifiant
                           TextField(
                             controller: _usernameController,
+                            textInputAction: TextInputAction.next,
                             decoration: InputDecoration(
                               labelText: 'Identifiant / Email institutionnel',
                               hintText: 'ex: etudiant ou prof_permanent',
@@ -198,6 +199,10 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                           TextField(
                             controller: _passwordController,
                             obscureText: _obscurePassword,
+                            textInputAction: TextInputAction.done,
+                            onSubmitted: (_) {
+                              if (!auth.isLoading) _handleLogin();
+                            },
                             decoration: InputDecoration(
                               labelText: 'Mot de passe sécurisé',
                               prefixIcon: const Icon(Icons.lock_outline_rounded, color: AppConstants.primaryGreen),

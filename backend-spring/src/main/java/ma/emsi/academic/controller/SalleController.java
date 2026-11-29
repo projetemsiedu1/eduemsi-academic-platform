@@ -1,6 +1,7 @@
 package ma.emsi.academic.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -8,6 +9,7 @@ import ma.emsi.academic.domain.enums.TypeSalle;
 import ma.emsi.academic.dto.common.PageResponse;
 import ma.emsi.academic.dto.salle.CreateSalleRequest;
 import ma.emsi.academic.dto.salle.SalleDto;
+import ma.emsi.academic.exception.BadRequestException;
 import ma.emsi.academic.service.SalleService;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -24,6 +26,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/salles")
 @RequiredArgsConstructor
+@SecurityRequirement(name = "bearerAuth")
 @Tag(name = "Salles & Infrastructure", description = "Gestion des salles de cours, laboratoires d'informatique (LI) et réseaux (LR) par campus")
 
 public class SalleController {
@@ -87,6 +90,16 @@ public class SalleController {
     public ResponseEntity<List<SalleDto>> importerSalles(
             @RequestParam("file") MultipartFile file,
             @RequestParam("campusId") Long campusId) throws IOException {
+        if (file == null || file.isEmpty()) {
+            throw new BadRequestException("Le fichier Excel est vide ou manquant.");
+        }
+        String originalFilename = file.getOriginalFilename();
+        if (originalFilename == null || !originalFilename.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsx")) {
+            throw new BadRequestException("Seuls les fichiers Excel .xlsx sont autorisés.");
+        }
+        if (file.getSize() > 5L * 1024L * 1024L) {
+            throw new BadRequestException("La taille du fichier Excel ne doit pas dépasser 5 Mo.");
+        }
         List<SalleDto> importees = salleService.importerSallesFromExcel(file.getInputStream(), campusId);
         return ResponseEntity.ok(importees);
     }
