@@ -1,5 +1,6 @@
 package ma.emsi.academic.service;
 
+import ma.emsi.academic.domain.enums.PhasePfe;
 import ma.emsi.academic.domain.enums.StatutPfe;
 import ma.emsi.academic.dto.pfe.*;
 
@@ -32,4 +33,25 @@ public interface PfeService {
     List<EvaluationPfeDto> getEvaluations(Long pfeId);
     PvSoutenanceDto verrouillerPv(Long pfeId, String username, boolean isSuperAdmin);
     PvSoutenanceDto getPv(Long pfeId);
+
+    // --- Cycle de vie Soutenance & Stage ---
+    PfeProjectDto soumettreDocumentsStage(String username, DocumentsStageRequest request);
+    PfeProjectDto verifierDocumentsStage(Long pfeId, String verifierUsername, VerifierStageRequest request);
+    List<EncadrantRecommandationDto> recommanderEncadrants(Long pfeId);
+    PfeProjectDto affecterEncadrant(Long pfeId, AffecterEncadrantRequest request);
+
+    List<PfeProjectDto> getMesEncadrements(String username);
+    List<CahierSeanceDto> getMonCahierEncadrement(String username);
+    List<CahierSeanceDto> getCahierProjet(Long pfeId);
+    CahierSeanceDto ajouterSeanceCahier(Long pfeId, String username, boolean isPrivileged, CreateCahierSeanceRequest request);
+
+    PfeProjectDto definirDeadlinesRapport(Long pfeId, DeadlinesRapportRequest request);
+    PfeProjectDto deposerRapportEtudiant(String username, DeposerRapportRequest request);
+    PfeProjectDto enregistrerRemarquesRapportV1(Long pfeId, String username, boolean isPrivileged, RemarquesRapportRequest request);
+    EnvoyerGmailResponse envoyerRapportV2Gmail(Long pfeId, String username, boolean isPrivileged);
+
+    RapportAnalysisJuryDto analyserRapportEtRecommanderJury(Long pfeId);
+    PfeProjectDto envoyerRemarquesRapporteur(Long pfeId, String username, boolean isPrivileged, RemarquesRapportRequest request);
+    PfeProjectDto changerPhasePfe(Long pfeId, PhasePfe phase);
+    PfeProjectDto cloturerFinStage(Long pfeId, ClotureFinStageRequest request);
 }

@@ -2,18 +2,43 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { ApiClient, ApiError } from "@/lib/api-client";
 import type { AcademicUser } from "@/lib/auth";
 import { TimetableProvider, useTimetable } from "@/context/TimetableContext";
 import { TimetableSidebar } from "./TimetableSidebar";
 
+function canAccessRoute(role: string, pathname: string): boolean {
+  if (["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING"].includes(role)) {
+    return true;
+  }
+  if (["ROLE_RESPONSABLE_PFE", "ROLE_RESPONSABLE_FILIERE"].includes(role)) {
+    return pathname.startsWith("/timetable/pfe") || pathname === "/timetable";
+  }
+  if (["ROLE_PROFESSEUR_PERMANENT", "ROLE_PROFESSEUR_VACATAIRE"].includes(role)) {
+    return (
+      pathname.startsWith("/timetable/teacher") ||
+      pathname.startsWith("/timetable/pfe/pv")
+    );
+  }
+  if (role === "ROLE_ETUDIANT") {
+    return (
+      pathname.startsWith("/timetable/student") ||
+      pathname.startsWith("/timetable/pfe/pv")
+    );
+  }
+  return false;
+}
+
 export function TimetableShell({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const [user, setUser] = useState<AcademicUser | null>(null);
   const [access, setAccess] = useState<
     "loading" | "granted" | "denied" | "error"
   >("loading");
   const [retry, setRetry] = useState(0);
+
   useEffect(() => {
     let active = true;
     if (!ApiClient.getToken()) {
@@ -21,15 +46,10 @@ export function TimetableShell({ children }: { children: ReactNode }) {
       return;
     }
     ApiClient.get<AcademicUser>("/auth/me")
-      .then((user) => {
-        if (active)
-          setAccess(
-            ["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING"].includes(
-              user.role,
-            )
-              ? "granted"
-              : "denied",
-          );
+      .then((profile) => {
+        if (!active) return;
+        setUser(profile);
+        setAccess(canAccessRoute(profile.role, pathname) ? "granted" : "denied");
       })
       .catch((error) => {
         if (!active) return;
@@ -41,7 +61,8 @@ export function TimetableShell({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [router, retry]);
+  }, [router, retry, pathname]);
+
   if (access === "loading")
     return (
       <main className="planning-access" role="status">
@@ -51,10 +72,9 @@ export function TimetableShell({ children }: { children: ReactNode }) {
   if (access === "denied")
     return (
       <main className="planning-access">
-        <h1>Accès réservé à la planification</h1>
+        <h1>Accès réservé</h1>
         <p>
-          Ce module est accessible aux responsables planning et aux
-          administrateurs.
+          Votre rôle actuel ne dispose pas des autorisations pour cette page.
         </p>
         <Link href="/dashboard">Retour à mon espace</Link>
       </main>
@@ -70,14 +90,29 @@ export function TimetableShell({ children }: { children: ReactNode }) {
         <Link href="/login">Retour à la connexion</Link>
       </main>
     );
+
+  const isPlanningRole = user
+    ? ["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING"].includes(user.role)
+    : false;
+
   return (
-    <TimetableProvider>
-      <Workspace>{children}</Workspace>
+    <TimetableProvider skipPlanningFetch={!isPlanningRole}>
+      <Workspace user={user} isPlanningRole={isPlanningRole}>
+        {children}
+      </Workspace>
     </TimetableProvider>
   );
 }
 
-function Workspace({ children }: { children: ReactNode }) {
+function Workspace({
+  children,
+  user,
+  isPlanningRole,
+}: {
+  children: ReactNode;
+  user: AcademicUser | null;
+  isPlanningRole: boolean;
+}) {
   const {
     mobileMenuOpen,
     setMobileMenuOpen,
@@ -97,41 +132,46 @@ function Workspace({ children }: { children: ReactNode }) {
   return (
     <div className="planning-app">
       <a className="skip-link" href="#planning-main">
-        Aller au contenu de planification
+        Aller au contenu principal
       </a>
       <div className="planning-desktop-nav">
-        <TimetableSidebar />
+        <TimetableSidebar user={user} />
       </div>
       <dialog
         ref={menu}
         className="planning-mobile-dialog"
-        aria-label="Navigation de planification"
+        aria-label="Navigation académique"
         onCancel={() => setMobileMenuOpen(false)}
         onClick={(event) => {
           if (event.target === event.currentTarget) setMobileMenuOpen(false);
         }}
       >
-        <TimetableSidebar onCloseMobile={() => setMobileMenuOpen(false)} />
+        <TimetableSidebar
+          user={user}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+        />
       </dialog>
       <div className="planning-main" id="planning-main">
-        <div
-          className={`planning-data-source ${mode === "demo" ? "planning-demo" : ""}`}
-        >
-          <span>
-            {mode === "demo"
-              ? "Démonstration — données fictives, modifications temporaires"
-              : "Données partagées du serveur"}
-          </span>
-          <button
-            disabled={busy || loading}
-            onClick={() => switchMode(mode === "live" ? "demo" : "live")}
+        {isPlanningRole && (
+          <div
+            className={`planning-data-source ${mode === "demo" ? "planning-demo" : ""}`}
           >
-            {mode === "live"
-              ? "Explorer la démonstration"
-              : "Revenir aux données réelles"}
-          </button>
-        </div>
-        {error && (
+            <span>
+              {mode === "demo"
+                ? "Démonstration — données fictives, modifications temporaires"
+                : "Données partagées du serveur"}
+            </span>
+            <button
+              disabled={busy || loading}
+              onClick={() => switchMode(mode === "live" ? "demo" : "live")}
+            >
+              {mode === "live"
+                ? "Explorer la démonstration"
+                : "Revenir aux données réelles"}
+            </button>
+          </div>
+        )}
+        {isPlanningRole && error && (
           <div className="planning-feedback error" role="alert">
             {error}
             {mode === "live" && (
@@ -146,12 +186,12 @@ function Workspace({ children }: { children: ReactNode }) {
             {notice}
           </div>
         )}
-        {loading && (
+        {isPlanningRole && loading && (
           <div className="planning-loading" role="status">
             Chargement des ressources académiques…
           </div>
         )}
-        <div hidden={loading}>{children}</div>
+        <div hidden={isPlanningRole && loading}>{children}</div>
       </div>
     </div>
   );

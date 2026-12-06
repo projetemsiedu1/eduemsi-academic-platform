@@ -119,12 +119,18 @@ function workspaceError(reason: unknown): string {
     : "Impossible de charger le planning.";
 }
 
-export function TimetableProvider({ children }: { children: ReactNode }) {
+export function TimetableProvider({
+  children,
+  skipPlanningFetch = false,
+}: {
+  children: ReactNode;
+  skipPlanningFetch?: boolean;
+}) {
   const [calendar, setCalendar] = useState<SolverCalendar | null>(null);
   const [calendarError, setCalendarError] = useState("");
   const [data, setData] = useState<TimetableData>(EMPTY);
   const [mode, setMode] = useState<"live" | "demo">("live");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!skipPlanningFetch);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -135,7 +141,7 @@ export function TimetableProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    if (mode === "live") {
+    if (mode === "live" && !skipPlanningFetch) {
       ApiClient.get<SolverCalendar>("/planning/solver/calendar")
         .then((value) => {
           if (active) {
@@ -155,9 +161,13 @@ export function TimetableProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [mode]);
+  }, [mode, skipPlanningFetch]);
 
   const reload = useCallback(async () => {
+    if (skipPlanningFetch) {
+      setLoading(false);
+      return;
+    }
     const ticket = ++generation.current;
     setLoading(true);
     setError("");
@@ -178,8 +188,12 @@ export function TimetableProvider({ children }: { children: ReactNode }) {
     } finally {
       if (ticket === generation.current) setLoading(false);
     }
-  }, []);
+  }, [skipPlanningFetch]);
   useEffect(() => {
+    if (skipPlanningFetch) {
+      setLoading(false);
+      return;
+    }
     let active = true;
     const ticket = ++generation.current;
     ApiClient.get<TimetableData>("/planning/workspace")
@@ -203,7 +217,7 @@ export function TimetableProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [skipPlanningFetch]);
 
   function switchMode(next: "live" | "demo") {
     if (mutation.current) return;

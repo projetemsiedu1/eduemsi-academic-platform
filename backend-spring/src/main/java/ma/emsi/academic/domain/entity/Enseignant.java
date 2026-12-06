@@ -41,6 +41,10 @@ public class Enseignant extends BaseEntity {
     @Builder.Default
     private String grade = "Docteur";
 
+    @Column(name = "anciennete_annees", nullable = false)
+    @Builder.Default
+    private Integer ancienneteAnnees = 5;
+
     /**
      * VACATAIRE (Priorité 1 absolue dans le solveur CP-SAT) vs PERMANENT (Quotas 18h)
      */

@@ -85,7 +85,7 @@ export function DashboardSession() {
                 <Link className="planning-entry-link" href="/timetable">
                   Accéder à la planification des cours <Icon name="arrow" />
                 </Link>
-                <div style={{ marginTop: '0.5rem' }}>
+                <div style={{ marginTop: '0.5rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <Link
                     href="/timetable/exams"
                     style={{
@@ -103,7 +103,90 @@ export function DashboardSession() {
                   >
                     Gérer la planification des examens & tables →
                   </Link>
+                  <Link
+                    href="/timetable/pfe"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      padding: '0.6rem 1.1rem',
+                      borderRadius: '0.5rem',
+                      backgroundColor: '#4f46e5',
+                      color: 'white',
+                      fontWeight: 600,
+                      fontSize: '0.875rem',
+                      textDecoration: 'none'
+                    }}
+                  >
+                    Gestion PFE & Soutenances →
+                  </Link>
                 </div>
+              </div>
+            )}
+
+            {['ROLE_RESPONSABLE_PFE', 'ROLE_RESPONSABLE_FILIERE'].includes(user.role) && (
+              <div style={{ marginTop: '1.25rem', marginBottom: '1.5rem' }}>
+                <Link
+                  href="/timetable/pfe"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    padding: '0.75rem 1.25rem',
+                    borderRadius: '0.6rem',
+                    backgroundColor: '#4f46e5',
+                    color: 'white',
+                    fontWeight: 700,
+                    fontSize: '0.92rem',
+                    textDecoration: 'none'
+                  }}
+                >
+                  Ouvrir le Portail PFE & Soutenances (Avant/Durant/Après Stage) <Icon name="arrow" />
+                </Link>
+              </div>
+            )}
+
+            {['ROLE_PROFESSEUR_PERMANENT', 'ROLE_PROFESSEUR_VACATAIRE'].includes(user.role) && (
+              <div style={{ marginTop: '1.25rem', marginBottom: '1.5rem' }}>
+                <Link
+                  href="/timetable/teacher"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    padding: '0.75rem 1.25rem',
+                    borderRadius: '0.6rem',
+                    backgroundColor: '#047857',
+                    color: 'white',
+                    fontWeight: 700,
+                    fontSize: '0.92rem',
+                    textDecoration: 'none'
+                  }}
+                >
+                  Espace Enseignant · Mes Encadrements, Cahier & Jurys PFE <Icon name="arrow" />
+                </Link>
+              </div>
+            )}
+
+            {user.role === 'ROLE_ETUDIANT' && (
+              <div style={{ marginTop: '1.25rem', marginBottom: '1.5rem' }}>
+                <Link
+                  href="/timetable/student"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    padding: '0.75rem 1.25rem',
+                    borderRadius: '0.6rem',
+                    backgroundColor: '#0284c7',
+                    color: 'white',
+                    fontWeight: 700,
+                    fontSize: '0.92rem',
+                    textDecoration: 'none'
+                  }}
+                >
+                  Mon Espace Étudiant · Stage, Documents, Rapport & Soutenance PFE <Icon name="arrow" />
+                </Link>
               </div>
             )}
 

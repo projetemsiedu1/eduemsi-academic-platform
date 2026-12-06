@@ -258,6 +258,9 @@ export function TeacherJurysTab() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [evalTarget, setEvalTarget] = useState<PfeProjectDto | null>(null);
+  const [rapporteurTarget, setRapporteurTarget] = useState<PfeProjectDto | null>(null);
+  const [rapporteurRemarques, setRapporteurRemarques] = useState("");
+  const [sendingRemarques, setSendingRemarques] = useState(false);
   const [lockingId, setLockingId] = useState<number | null>(null);
 
   async function loadJurys() {
@@ -276,6 +279,27 @@ export function TeacherJurysTab() {
   useEffect(() => {
     void loadJurys();
   }, []);
+
+  async function handleSendRapporteurRemarques(e: FormEvent) {
+    e.preventDefault();
+    if (!rapporteurTarget || !rapporteurRemarques.trim() || sendingRemarques) return;
+    setSendingRemarques(true);
+    setError("");
+    try {
+      const updated = await ApiClient.post<PfeProjectDto>(
+        `/pfe/${rapporteurTarget.id}/rapporteur-remarques`,
+        { remarques: rapporteurRemarques.trim() },
+      );
+      setJurys((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+      setRapporteurTarget(null);
+      setNotice(`Remarques du rapporteur envoyées à l'étudiant et à son encadrant (${updated.remarquesRapporteurEnvoyeesA || "destinataires"}) !`);
+      setTimeout(() => setNotice(""), 5000);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Impossible d'envoyer les remarques du rapporteur.");
+    } finally {
+      setSendingRemarques(false);
+    }
+  }
 
   async function handleLockPv(p: PfeProjectDto) {
     if (!window.confirm(`Verrouiller officiellement le PV pour « ${p.titre} » ? Les notes deviendront définitives.`)) {
@@ -348,6 +372,32 @@ export function TeacherJurysTab() {
               </div>
 
               <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                {(p.monRoleJury === "Rapporteur" || p.rapportV2Titre || p.rapportV1Titre) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRapporteurTarget(p);
+                      setRapporteurRemarques(p.remarquesRapporteur || "");
+                    }}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "0.35rem",
+                      padding: "0.5rem 0.85rem",
+                      borderRadius: "0.45rem",
+                      border: "1px solid #6366f1",
+                      backgroundColor: "#eef2ff",
+                      color: "#3730a3",
+                      fontSize: "0.82rem",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <FileText size={15} />
+                    {p.monRoleJury === "Rapporteur" ? "Voir Rapport & Remarques" : "Consulter Rapport"}
+                  </button>
+                )}
+
                 {!p.pvVerrouille ? (
                   <>
                     <button
@@ -436,6 +486,63 @@ export function TeacherJurysTab() {
           setTimeout(() => setNotice(""), 4000);
         }}
       />
+
+      <Modal
+        open={Boolean(rapporteurTarget)}
+        onClose={() => setRapporteurTarget(null)}
+        title={rapporteurTarget ? `Rapport PFE & Remarques Rapporteur · ${rapporteurTarget.titre}` : "Rapport PFE"}
+        busy={sendingRemarques}
+        maxWidth="660px"
+      >
+        {rapporteurTarget && (
+          <form onSubmit={handleSendRapporteurRemarques} style={{ padding: "1.5rem", display: "grid", gap: "1rem" }}>
+            <div style={{ padding: "0.85rem", borderRadius: "0.55rem", backgroundColor: "#f8fafc", border: "1px solid var(--border)", fontSize: "0.84rem" }}>
+              <div><strong>Étudiant(s) :</strong> {rapporteurTarget.binomeEtudiants}</div>
+              <div><strong>Encadrant :</strong> {rapporteurTarget.encadrantAcademiqueNom || rapporteurTarget.encadrantNom || "—"}</div>
+              <div style={{ marginTop: "0.4rem" }}>
+                <strong>Rapport analysé :</strong>{" "}
+                {rapporteurTarget.rapportV2Titre
+                  ? `${rapporteurTarget.rapportV2Titre} (V2 Finale — ${rapporteurTarget.rapportV2Url})`
+                  : rapporteurTarget.rapportV1Titre
+                    ? `${rapporteurTarget.rapportV1Titre} (V1 — ${rapporteurTarget.rapportV1Url})`
+                    : "Résumé projet (aucun fichier déposé)"}
+              </div>
+              <p style={{ margin: "0.45rem 0 0", color: "#334155", lineHeight: 1.5 }}>
+                {rapporteurTarget.rapportV2Contenu || rapporteurTarget.rapportV1Contenu || rapporteurTarget.resume}
+              </p>
+            </div>
+
+            <div className="planning-field">
+              <label htmlFor="rapp-rem">
+                Remarques du Rapporteur (envoyées automatiquement à l&apos;étudiant et à son encadrant) *
+              </label>
+              <textarea
+                id="rapp-rem"
+                rows={4}
+                required
+                value={rapporteurRemarques}
+                onChange={(e) => setRapporteurRemarques(e.target.value)}
+                placeholder="Saisissez vos remarques techniques, structurelles et points à améliorer avant soutenance..."
+              />
+            </div>
+
+            {rapporteurTarget.remarquesRapporteurEnvoyeesLe && (
+              <div style={{ fontSize: "0.78rem", color: "#059669", fontWeight: 600 }}>
+                Dernier envoi à : {rapporteurTarget.remarquesRapporteurEnvoyeesA}
+              </div>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.75rem", borderTop: "1px solid var(--border)", paddingTop: "1rem" }}>
+              <button type="button" onClick={() => setRapporteurTarget(null)} disabled={sendingRemarques}>
+                Fermer
+              </button>
+              <button type="submit" className="planning-primary" disabled={sendingRemarques || !rapporteurRemarques.trim()}>
+                {sendingRemarques ? "Envoi..." : "Envoyer remarques à l'étudiant & encadrant"}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }

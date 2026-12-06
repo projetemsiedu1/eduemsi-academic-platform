@@ -2,8 +2,11 @@ package ma.emsi.academic.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import ma.emsi.academic.domain.entity.*;
+import ma.emsi.academic.domain.enums.FrequenceEncadrement;
 import ma.emsi.academic.domain.enums.OriginePfe;
+import ma.emsi.academic.domain.enums.PhasePfe;
 import ma.emsi.academic.domain.enums.StatutPfe;
+import ma.emsi.academic.domain.enums.StatutVerificationStage;
 import ma.emsi.academic.dto.enseignant.EnseignantDto;
 import ma.emsi.academic.dto.etudiant.EtudiantDto;
 import ma.emsi.academic.dto.pfe.*;
@@ -20,6 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -34,6 +39,7 @@ public class PfeServiceImpl implements PfeService {
     private final PfeJuryRepository pfeJuryRepository;
     private final PfeSujetCatalogueRepository sujetCatalogueRepository;
     private final PfeEvaluationRepository evaluationRepository;
+    private final PfeCahierSeanceRepository cahierSeanceRepository;
     private final EtudiantRepository etudiantRepository;
     private final EnseignantRepository enseignantRepository;
     private final FiliereRepository filiereRepository;
@@ -326,7 +332,9 @@ public class PfeServiceImpl implements PfeService {
             ));
         }
 
-        String encadrantSouhaiteNom = p.getEncadrantSouhaite() != null ? formatNomProf(p.getEncadrantSouhaite()) : "";
+        String encadrantSouhaiteNom = p.getEncadrantAcademique() != null
+                ? formatNomProf(p.getEncadrantAcademique())
+                : (p.getEncadrantSouhaite() != null ? formatNomProf(p.getEncadrantSouhaite()) : "");
         MatchJuryRequest req = MatchJuryRequest.builder()
                 .sujet(p.getTitre())
                 .resume(p.getResume())
@@ -426,7 +434,11 @@ public class PfeServiceImpl implements PfeService {
 
         PfeJury savedJury = pfeJuryRepository.save(jury);
         p.setJury(savedJury);
+        if (p.getEncadrantAcademique() == null) {
+            p.setEncadrantAcademique(encadrant);
+        }
         p.setStatut(StatutPfe.JURY_AFFECTE);
+        p.setPhaseCourante(PhasePfe.SOUTENANCE);
         PfeProject saved = pfeProjectRepository.save(p);
 
         String lieu = salle != null ? salle.getCodeSalle() : "Salle à confirmer";
@@ -546,6 +558,7 @@ public class PfeServiceImpl implements PfeService {
         p.setNoteFinale(noteFinale);
         p.setMention(mention);
         p.setStatut(noteFinale.compareTo(BigDecimal.TEN) >= 0 ? StatutPfe.SOUTENU : StatutPfe.AJOURNE);
+        p.setPhaseCourante(PhasePfe.APRES_SOUTENANCE);
         p.setPvVerrouille(true);
         p.setDateVerrouillage(LocalDateTime.now());
         PfeProject saved = pfeProjectRepository.save(p);
@@ -565,6 +578,520 @@ public class PfeServiceImpl implements PfeService {
         PfeProject p = findProjectWithDetails(pfeId);
         List<PfeEvaluation> evals = evaluationRepository.findByPfeProjetIdOrderByIdAsc(pfeId);
         return buildPvDto(p, evals);
+    }
+
+    // ==================== CYCLE DE VIE SOUTENANCE & STAGE ====================
+
+    @Override
+    @Transactional
+    public PfeProjectDto soumettreDocumentsStage(String username, DocumentsStageRequest request) {
+        Etudiant e = resolveEtudiant(username);
+        List<PfeProject> active = pfeProjectRepository.findActiveByEtudiantId(e.getId(), StatutPfe.REJETE);
+        if (active.isEmpty()) {
+            throw new BadRequestException("Veuillez d'abord soumettre ou choisir un sujet PFE avant de déposer vos documents de stage.");
+        }
+        PfeProject p = active.get(0);
+        p.setDocConventionUrl(request.getDocConventionUrl().trim());
+        p.setDocAssuranceUrl(request.getDocAssuranceUrl().trim());
+        p.setDocFicheDescriptiveUrl(request.getDocFicheDescriptiveUrl().trim());
+        p.setEncadrantEntrepriseNom(request.getEncadrantEntrepriseNom());
+        p.setEncadrantEntrepriseEmail(request.getEncadrantEntrepriseEmail());
+        p.setEncadrantEntrepriseTel(request.getEncadrantEntrepriseTel());
+        p.setStatutVerifStage(StatutVerificationStage.EN_ATTENTE);
+        p.setCommentaireVerifStage(null);
+
+        PfeProject saved = pfeProjectRepository.save(p);
+        notificationService.notifierParEmail(
+                "brahim.abod@emsi.ma",
+                "Documents de stage à vérifier",
+                "L'étudiant " + saved.getBinomeEtudiants() + " a déposé ses documents de stage pour « " + saved.getTitre() + " ».",
+                "PFE_STAGE_DOCS",
+                "/timetable/pfe"
+        );
+        return mapToProjectDto(saved, null);
+    }
+
+    @Override
+    @Transactional
+    public PfeProjectDto verifierDocumentsStage(Long pfeId, String verifierUsername, VerifierStageRequest request) {
+        PfeProject p = findProjectWithDetails(pfeId);
+        p.setStatutVerifStage(request.getStatutVerifStage());
+        p.setCommentaireVerifStage(request.getCommentaire());
+        p.setDateVerifStage(LocalDateTime.now());
+        p.setVerifiePar(verifierUsername);
+
+        if (request.getStatutVerifStage() == StatutVerificationStage.VALIDE) {
+            if (p.getPhaseCourante() == null || p.getPhaseCourante() == PhasePfe.AVANT_STAGE) {
+                p.setPhaseCourante(PhasePfe.DURANT_STAGE);
+            }
+            if (p.getStatut() == StatutPfe.SOUMIS) {
+                p.setStatut(StatutPfe.EN_ATTENTE_JURY);
+            }
+        }
+        PfeProject saved = pfeProjectRepository.save(p);
+
+        String titreNotif = request.getStatutVerifStage() == StatutVerificationStage.VALIDE
+                ? "Documents de stage validés par le Comité PFE"
+                : "Documents de stage : corrections demandées";
+        String msgNotif = request.getStatutVerifStage() == StatutVerificationStage.VALIDE
+                ? "Vos documents de stage pour « " + saved.getTitre() + " » sont validés. Vous passez en phase Durant Stage."
+                : "Corrections demandées sur vos documents de stage : " + (request.getCommentaire() != null ? request.getCommentaire() : "Merci de vérifier vos pièces.");
+        notifierEtudiantsProjet(saved, titreNotif, msgNotif, "PFE_STAGE_VERIF", "/timetable/student");
+        return mapToProjectDto(saved, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<EncadrantRecommandationDto> recommanderEncadrants(Long pfeId) {
+        PfeProject p = findProjectWithDetails(pfeId);
+        String corpus = buildProjectCorpus(p, false);
+        List<Enseignant> actifs = enseignantRepository.findAll().stream()
+                .filter(e -> !Boolean.FALSE.equals(e.getEstActif()))
+                .toList();
+
+        List<EncadrantRecommandationDto> ranked = new ArrayList<>();
+        for (Enseignant e : actifs) {
+            double score = computeAffinityScore(e, corpus);
+            if (p.getEncadrantSouhaite() != null && p.getEncadrantSouhaite().getId().equals(e.getId())) {
+                score = Math.min(99.0, score + 8.0);
+            }
+            long actifsCount = pfeProjectRepository.countByEncadrantAcademiqueIdAndStatutNot(e.getId(), StatutPfe.REJETE);
+            String justif = "Spécialité « " + (e.getSpecialite() != null ? e.getSpecialite() : "Génie Logiciel")
+                    + " » · " + actifsCount + " encadrement(s) actif(s) · Ancienneté " + safeAnciennete(e) + " ans.";
+            ranked.add(EncadrantRecommandationDto.builder()
+                    .enseignantId(e.getId())
+                    .nomComplet(formatNomProf(e))
+                    .email(e.getEmail())
+                    .telephone(e.getTelephone())
+                    .specialite(e.getSpecialite())
+                    .grade(e.getGrade())
+                    .ancienneteAnnees(safeAnciennete(e))
+                    .typeContrat(e.getTypeContrat() != null ? e.getTypeContrat().name() : "PERMANENT")
+                    .encadrementsActifs(actifsCount)
+                    .scoreAffinite(Math.round(score * 10.0) / 10.0)
+                    .justification(justif)
+                    .recommande(false)
+                    .build());
+        }
+        ranked.sort(Comparator.comparing(EncadrantRecommandationDto::getScoreAffinite).reversed()
+                .thenComparing(EncadrantRecommandationDto::getEncadrementsActifs));
+        for (int i = 0; i < Math.min(3, ranked.size()); i++) {
+            ranked.get(i).setRecommande(true);
+        }
+        return ranked;
+    }
+
+    @Override
+    @Transactional
+    public PfeProjectDto affecterEncadrant(Long pfeId, AffecterEncadrantRequest request) {
+        PfeProject p = findProjectWithDetails(pfeId);
+        Enseignant encadrant = findTeacher(request.getEncadrantId());
+        p.setEncadrantAcademique(encadrant);
+        p.setFrequenceEncadrement(request.getFrequenceEncadrement() != null
+                ? request.getFrequenceEncadrement()
+                : FrequenceEncadrement.HEBDO_30MIN);
+        if (p.getPhaseCourante() == null || p.getPhaseCourante() == PhasePfe.AVANT_STAGE) {
+            p.setPhaseCourante(PhasePfe.DURANT_STAGE);
+        }
+        PfeProject saved = pfeProjectRepository.save(p);
+
+        String freqLabel = p.getFrequenceEncadrement() == FrequenceEncadrement.QUINZAINE_1H
+                ? "1h / 15 jours"
+                : "30 min / semaine";
+        notifierEtudiantsProjet(saved,
+                "Encadrant académique affecté",
+                formatNomProf(encadrant) + " a été affecté(e) comme votre encadrant PFE (séances : " + freqLabel + ", mois d'août exclu).",
+                "PFE_ENCADRANT",
+                "/timetable/student");
+        notificationService.notifierParEmail(
+                encadrant.getEmail(),
+                "Nouvel étudiant affecté en encadrement PFE",
+                "Vous encadrez désormais « " + saved.getTitre() + " » (" + saved.getBinomeEtudiants() + ") — Rythme : " + freqLabel + ".",
+                "PFE_ENCADRANT",
+                "/timetable/teacher");
+        return mapToProjectDto(saved, encadrant.getId());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PfeProjectDto> getMesEncadrements(String username) {
+        Enseignant prof = resolveEnseignant(username);
+        return pfeProjectRepository.findByEncadrantIdWithDetails(prof.getId()).stream()
+                .map(p -> mapToProjectDto(p, prof.getId()))
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CahierSeanceDto> getMonCahierEncadrement(String username) {
+        Enseignant prof = resolveEnseignant(username);
+        return cahierSeanceRepository.findByEncadrantIdOrderByDateSeanceDescIdDesc(prof.getId()).stream()
+                .map(this::mapCahierToDto)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CahierSeanceDto> getCahierProjet(Long pfeId) {
+        if (!pfeProjectRepository.existsById(pfeId)) {
+            throw new ResourceNotFoundException("Projet PFE introuvable : " + pfeId);
+        }
+        return cahierSeanceRepository.findByPfeProjetIdOrderByDateSeanceDescIdDesc(pfeId).stream()
+                .map(this::mapCahierToDto)
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public CahierSeanceDto ajouterSeanceCahier(Long pfeId, String username, boolean isPrivileged, CreateCahierSeanceRequest request) {
+        PfeProject p = findProjectWithDetails(pfeId);
+        if (request.getDateSeance().getMonthValue() == 8) {
+            throw new BadRequestException("Règle calendrier EMSI : le mois d'août (mois 8) est exclu des séances d'encadrement.");
+        }
+        Enseignant encadrant = p.getEncadrantAcademique() != null
+                ? p.getEncadrantAcademique()
+                : (p.getJury() != null ? p.getJury().getEncadrant() : null);
+
+        if (!isPrivileged) {
+            Enseignant caller = resolveEnseignant(username);
+            if (encadrant == null) {
+                encadrant = caller;
+                p.setEncadrantAcademique(caller);
+                pfeProjectRepository.save(p);
+            } else if (!encadrant.getId().equals(caller.getId())) {
+                throw new BadRequestException("Seul l'encadrant affecté à ce PFE peut consigner une séance dans son cahier.");
+            }
+        } else if (encadrant == null) {
+            encadrant = resolveEnseignant(username);
+        }
+
+        FrequenceEncadrement freq = request.getFrequence() != null
+                ? request.getFrequence()
+                : (p.getFrequenceEncadrement() != null ? p.getFrequenceEncadrement() : FrequenceEncadrement.HEBDO_30MIN);
+        int duree = (freq == FrequenceEncadrement.QUINZAINE_1H) ? 60 : 30;
+        String mode = (request.getDateSeance().getMonthValue() >= 9) ? "VERIFICATION_RAPPORT" : "SUIVI_PROJET";
+
+        PfeCahierSeance seance = PfeCahierSeance.builder()
+                .pfeProjet(p)
+                .encadrant(encadrant)
+                .dateSeance(request.getDateSeance())
+                .heureDebut(request.getHeureDebut() != null && !request.getHeureDebut().isBlank() ? request.getHeureDebut() : "10:00")
+                .dureeMinutes(duree)
+                .frequence(freq)
+                .modeSeance(mode)
+                .travailRealise(request.getTravailRealise().trim())
+                .remarquesEncadrant(request.getRemarquesEncadrant())
+                .prochainesEtapes(request.getProchainesEtapes())
+                .etudiantPresent(!Boolean.FALSE.equals(request.getEtudiantPresent()))
+                .build();
+
+        return mapCahierToDto(cahierSeanceRepository.save(seance));
+    }
+
+    @Override
+    @Transactional
+    public PfeProjectDto definirDeadlinesRapport(Long pfeId, DeadlinesRapportRequest request) {
+        PfeProject p = findProjectWithDetails(pfeId);
+        p.setDeadlineRapportV1(request.getDeadlineRapportV1());
+        p.setDeadlineRapportV2(request.getDeadlineRapportV2());
+        PfeProject saved = pfeProjectRepository.save(p);
+
+        notifierEtudiantsProjet(saved,
+                "Deadlines de dépôt du rapport PFE fixées",
+                "Dates limites : Version V1 à corriger le "
+                        + (request.getDeadlineRapportV1() != null ? request.getDeadlineRapportV1() : "à confirmer")
+                        + " · Version V2 finale le "
+                        + (request.getDeadlineRapportV2() != null ? request.getDeadlineRapportV2() : "à confirmer") + ".",
+                "PFE_DEADLINE",
+                "/timetable/student");
+        return mapToProjectDto(saved, null);
+    }
+
+    @Override
+    @Transactional
+    public PfeProjectDto deposerRapportEtudiant(String username, DeposerRapportRequest request) {
+        Etudiant e = resolveEtudiant(username);
+        List<PfeProject> active = pfeProjectRepository.findActiveByEtudiantId(e.getId(), StatutPfe.REJETE);
+        if (active.isEmpty()) {
+            throw new BadRequestException("Aucun projet PFE actif trouvé pour votre compte.");
+        }
+        PfeProject p = active.get(0);
+        String ver = request.getVersion().trim().toUpperCase(Locale.ROOT);
+        if ("V1".equals(ver)) {
+            p.setRapportV1Titre(request.getTitre().trim());
+            p.setRapportV1Url(request.getUrl().trim());
+            p.setRapportV1Contenu(request.getContenu().trim());
+            p.setRapportV1DeposeLe(LocalDateTime.now());
+        } else if ("V2".equals(ver)) {
+            p.setRapportV2Titre(request.getTitre().trim());
+            p.setRapportV2Url(request.getUrl().trim());
+            p.setRapportV2Contenu(request.getContenu().trim());
+            p.setRapportV2DeposeLe(LocalDateTime.now());
+            if (p.getPhaseCourante() == PhasePfe.DURANT_STAGE || p.getPhaseCourante() == PhasePfe.AVANT_STAGE) {
+                p.setPhaseCourante(PhasePfe.AVANT_SOUTENANCE);
+            }
+        } else {
+            throw new BadRequestException("Version de rapport invalide : utilisez V1 ou V2.");
+        }
+        PfeProject saved = pfeProjectRepository.save(p);
+
+        if (saved.getEncadrantAcademique() != null) {
+            notificationService.notifierParEmail(
+                    saved.getEncadrantAcademique().getEmail(),
+                    "Rapport PFE " + ver + " déposé par " + saved.getBinomeEtudiants(),
+                    "L'étudiant a déposé la version " + ver + " du rapport « " + request.getTitre() + " ».",
+                    "PFE_RAPPORT",
+                    "/timetable/teacher"
+            );
+        }
+        return mapToProjectDto(saved, null);
+    }
+
+    @Override
+    @Transactional
+    public PfeProjectDto enregistrerRemarquesRapportV1(Long pfeId, String username, boolean isPrivileged, RemarquesRapportRequest request) {
+        PfeProject p = findProjectWithDetails(pfeId);
+        if (!isPrivileged) {
+            Enseignant caller = resolveEnseignant(username);
+            if (p.getEncadrantAcademique() != null && !p.getEncadrantAcademique().getId().equals(caller.getId())) {
+                throw new BadRequestException("Seul l'encadrant affecté peut enregistrer les remarques sur la V1.");
+            }
+        }
+        p.setRapportV1Remarques(request.getRemarques().trim());
+        PfeProject saved = pfeProjectRepository.save(p);
+
+        notifierEtudiantsProjet(saved,
+                "Corrections demandées sur votre Rapport V1",
+                "Votre encadrant a déposé des remarques sur la V1 : " + request.getRemarques(),
+                "PFE_RAPPORT_V1",
+                "/timetable/student");
+        return mapToProjectDto(saved, null);
+    }
+
+    @Override
+    @Transactional
+    public EnvoyerGmailResponse envoyerRapportV2Gmail(Long pfeId, String username, boolean isPrivileged) {
+        PfeProject p = findProjectWithDetails(pfeId);
+        if (p.getRapportV2Titre() == null || p.getRapportV2Titre().isBlank()) {
+            throw new BadRequestException("La version finale (V2) du rapport n'a pas encore été déposée par l'étudiant.");
+        }
+        Enseignant caller = resolveEnseignant(username);
+        if (!isPrivileged && p.getEncadrantAcademique() != null
+                && !p.getEncadrantAcademique().getId().equals(caller.getId())) {
+            throw new BadRequestException("Seul l'encadrant académique du projet peut envoyer la V2 pour vérification.");
+        }
+
+        List<String> emails = new ArrayList<>();
+        emails.add("brahim.abod@emsi.ma"); // Responsable PFE / Comité
+        if (p.getJury() != null && p.getJury().getRapporteur() != null && p.getJury().getRapporteur().getEmail() != null) {
+            emails.add(p.getJury().getRapporteur().getEmail());
+        }
+        if (p.getEtudiant1() != null && p.getEtudiant1().getEmail() != null) {
+            emails.add(p.getEtudiant1().getEmail());
+        }
+        String destinataires = String.join(", ", new LinkedHashSet<>(emails));
+
+        String sujetEmail = "[EMSI PFE] Vérification Rapport V2 Finale - " + p.getBinomeEtudiants() + " - " + p.getTitre();
+        String corpsEmail = "Bonjour,\n\nVeuillez trouver ci-dessous la version finale (V2) du rapport PFE transmise pour vérification avant soutenance :\n"
+                + "- Étudiant(s) : " + p.getBinomeEtudiants() + "\n"
+                + "- Titre : " + p.getRapportV2Titre() + "\n"
+                + "- Fichier / Lien : " + p.getRapportV2Url() + "\n"
+                + "- Encadrant : " + formatNomProf(caller) + "\n\nCordialement,\nEMSI Univora";
+
+        for (String dest : new LinkedHashSet<>(emails)) {
+            notificationService.notifierParEmail(dest, sujetEmail, corpsEmail, "PFE_GMAIL_V2", "/timetable/pfe");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        p.setRapportV2EnvoyeGmail(true);
+        p.setRapportV2EnvoyeGmailLe(now);
+        p.setRapportV2DestinataireGmail(destinataires);
+        if (p.getPhaseCourante() == PhasePfe.DURANT_STAGE) {
+            p.setPhaseCourante(PhasePfe.AVANT_SOUTENANCE);
+        }
+        pfeProjectRepository.save(p);
+
+        String gmailUrl = "https://mail.google.com/mail/?view=cm&fs=1&to="
+                + URLEncoder.encode(destinataires, StandardCharsets.UTF_8)
+                + "&su=" + URLEncoder.encode(sujetEmail, StandardCharsets.UTF_8)
+                + "&body=" + URLEncoder.encode(corpsEmail, StandardCharsets.UTF_8);
+
+        return EnvoyerGmailResponse.builder()
+                .envoye(true)
+                .destinataires(destinataires)
+                .sujetEmail(sujetEmail)
+                .gmailComposeUrl(gmailUrl)
+                .horodatage(now)
+                .message("Version V2 finale transmise pour vérification (Gmail & notifications plateforme) à : " + destinataires)
+                .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RapportAnalysisJuryDto analyserRapportEtRecommanderJury(Long pfeId) {
+        PfeProject p = findProjectWithDetails(pfeId);
+        String source;
+        if (p.getRapportV2Contenu() != null && !p.getRapportV2Contenu().isBlank()) {
+            source = "Rapport V2 Finale (" + p.getRapportV2Titre() + ")";
+        } else if (p.getRapportV1Contenu() != null && !p.getRapportV1Contenu().isBlank()) {
+            source = "Rapport V1 (" + p.getRapportV1Titre() + ")";
+        } else {
+            source = "Résumé & Technologies du PFE";
+        }
+        String corpus = buildProjectCorpus(p, true);
+        List<String> motsCles = extractKeywords(corpus);
+
+        List<Enseignant> actifs = enseignantRepository.findAll().stream()
+                .filter(e -> !Boolean.FALSE.equals(e.getEstActif()))
+                .toList();
+        if (actifs.size() < 4) {
+            throw new BadRequestException("Au moins 4 enseignants actifs sont requis pour recommander un jury complet.");
+        }
+
+        Enseignant encadrant = p.getEncadrantAcademique() != null
+                ? p.getEncadrantAcademique()
+                : (p.getEncadrantSouhaite() != null ? p.getEncadrantSouhaite() : actifs.get(0));
+        Long encadrantId = encadrant.getId();
+
+        List<Enseignant> nonEncadrants = actifs.stream()
+                .filter(e -> !e.getId().equals(encadrantId))
+                .toList();
+
+        // 1. Présidents candidats : priorité absolue aux "anciens profs" (ancienneté DESC + grade HDR)
+        List<EncadrantRecommandationDto> presidents = nonEncadrants.stream()
+                .map(e -> {
+                    int anc = safeAnciennete(e);
+                    double score = Math.min(99.0, 55.0 + anc * 2.5 + (isHdr(e) ? 10.0 : 0.0));
+                    String justif = "Ancienneté : " + anc + " ans · Grade : " + (e.getGrade() != null ? e.getGrade() : "Docteur") + " (priorité anciens professeurs).";
+                    return toEncadrantRecoDto(e, score, justif, true);
+                })
+                .sorted(Comparator.comparing(EncadrantRecommandationDto::getAncienneteAnnees).reversed()
+                        .thenComparing(EncadrantRecommandationDto::getScoreAffinite).reversed())
+                .toList();
+
+        // 2. Rapporteurs candidats : affinité maximale avec le contenu du rapport
+        List<EncadrantRecommandationDto> rapporteurs = nonEncadrants.stream()
+                .map(e -> {
+                    double score = computeAffinityScore(e, corpus);
+                    String justif = "Affinité avec le contenu du rapport (" + source + ") · Spécialité : "
+                            + (e.getSpecialite() != null ? e.getSpecialite() : "Génie Logiciel");
+                    return toEncadrantRecoDto(e, score, justif, true);
+                })
+                .sorted(Comparator.comparing(EncadrantRecommandationDto::getScoreAffinite).reversed())
+                .toList();
+
+        // 3. Examinateurs candidats : domaine du projet & recommandations
+        String projectCorpus = buildProjectCorpus(p, false);
+        List<EncadrantRecommandationDto> examinateurs = nonEncadrants.stream()
+                .map(e -> {
+                    double score = computeAffinityScore(e, projectCorpus);
+                    String justif = "Domaine du projet (" + (p.getTechnologiesCles() != null ? p.getTechnologiesCles() : "Ingénierie")
+                            + ") · Spécialité : " + (e.getSpecialite() != null ? e.getSpecialite() : "Génie Logiciel");
+                    return toEncadrantRecoDto(e, score, justif, true);
+                })
+                .sorted(Comparator.comparing(EncadrantRecommandationDto::getScoreAffinite).reversed())
+                .toList();
+
+        // Sélection distincte (BR-PFE-07) : Président (plus ancien), Rapporteur (top contenu), Examinateur (top domaine restant)
+        EncadrantRecommandationDto presPick = presidents.get(0);
+        EncadrantRecommandationDto rappPick = rapporteurs.stream()
+                .filter(c -> !c.getEnseignantId().equals(presPick.getEnseignantId()))
+                .findFirst()
+                .orElse(rapporteurs.get(0));
+        EncadrantRecommandationDto examPick = examinateurs.stream()
+                .filter(c -> !c.getEnseignantId().equals(presPick.getEnseignantId())
+                        && !c.getEnseignantId().equals(rappPick.getEnseignantId()))
+                .findFirst()
+                .orElse(examinateurs.get(0));
+
+        String resumeAnalyse = String.format(
+                "Analyse du contenu (%s) : %d mots-clés techniques détectés (%s). Rapporteur recommandé : %s (score %.1f%%), Examinateur domaine : %s (score %.1f%%), Président (ancien professeur) : %s (%d ans d'ancienneté).",
+                source, motsCles.size(), String.join(", ", motsCles.stream().limit(6).toList()),
+                rappPick.getNomComplet(), rappPick.getScoreAffinite(),
+                examPick.getNomComplet(), examPick.getScoreAffinite(),
+                presPick.getNomComplet(), presPick.getAncienneteAnnees()
+        );
+
+        return RapportAnalysisJuryDto.builder()
+                .pfeProjetId(p.getId())
+                .sourceAnalysee(source)
+                .motsClesDetectes(motsCles)
+                .resumeAnalyse(resumeAnalyse)
+                .encadrantActuel(toEncadrantRecoDto(encadrant, 100.0, "Encadrant académique du projet", true))
+                .rapporteurRecommande(rappPick)
+                .examinateurRecommande(examPick)
+                .presidentRecommande(presPick)
+                .candidatsRapporteurs(rapporteurs)
+                .candidatsExaminateurs(examinateurs)
+                .candidatsPresidentsAnciens(presidents)
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public PfeProjectDto envoyerRemarquesRapporteur(Long pfeId, String username, boolean isPrivileged, RemarquesRapportRequest request) {
+        PfeProject p = findProjectWithDetails(pfeId);
+        if (!isPrivileged) {
+            Enseignant caller = resolveEnseignant(username);
+            if (p.getJury() == null || p.getJury().getRapporteur() == null
+                    || !p.getJury().getRapporteur().getId().equals(caller.getId())) {
+                throw new BadRequestException("Seul le rapporteur désigné (ou le Responsable PFE) peut envoyer les remarques sur ce rapport.");
+            }
+        }
+
+        p.setRemarquesRapporteur(request.getRemarques().trim());
+        p.setRemarquesRapporteurEnvoyeesLe(LocalDateTime.now());
+
+        List<String> destinataires = new ArrayList<>();
+        String titreMsg = "Remarques du Rapporteur sur le rapport PFE";
+        String corpsMsg = "Remarques du rapporteur concernant « " + p.getTitre() + " » : " + request.getRemarques().trim();
+
+        if (p.getEtudiant1() != null && p.getEtudiant1().getEmail() != null) {
+            destinataires.add(p.getEtudiant1().getEmail());
+        }
+        if (p.getEtudiant2() != null && p.getEtudiant2().getEmail() != null) {
+            destinataires.add(p.getEtudiant2().getEmail());
+        }
+        Enseignant enc = p.getEncadrantAcademique() != null
+                ? p.getEncadrantAcademique()
+                : (p.getJury() != null ? p.getJury().getEncadrant() : null);
+        if (enc != null && enc.getEmail() != null) {
+            destinataires.add(enc.getEmail());
+        }
+
+        for (String email : new LinkedHashSet<>(destinataires)) {
+            notificationService.notifierParEmail(email, titreMsg, corpsMsg, "PFE_REMARQUES_RAPPORTEUR", "/timetable/pfe");
+        }
+        p.setRemarquesRapporteurEnvoyeesA(String.join(", ", new LinkedHashSet<>(destinataires)));
+
+        PfeProject saved = pfeProjectRepository.save(p);
+        return mapToProjectDto(saved, null);
+    }
+
+    @Override
+    @Transactional
+    public PfeProjectDto changerPhasePfe(Long pfeId, PhasePfe phase) {
+        PfeProject p = findProjectWithDetails(pfeId);
+        p.setPhaseCourante(phase);
+        return mapToProjectDto(pfeProjectRepository.save(p), null);
+    }
+
+    @Override
+    @Transactional
+    public PfeProjectDto cloturerFinStage(Long pfeId, ClotureFinStageRequest request) {
+        PfeProject p = findProjectWithDetails(pfeId);
+        p.setFinStageValidee(true);
+        p.setCommentaireFinStage(request != null ? request.getCommentaireFinStage() : "Stage et soutenance clôturés avec succès.");
+        p.setDateClotureStage(LocalDateTime.now());
+        p.setPhaseCourante(PhasePfe.APRES_SOUTENANCE);
+
+        PfeProject saved = pfeProjectRepository.save(p);
+        notifierEtudiantsProjet(saved,
+                "Fin de stage & PFE clôturé officiellement",
+                "Votre parcours PFE « " + saved.getTitre() + " » est officiellement clôturé. Félicitations !",
+                "PFE_CLOTURE",
+                "/timetable/student");
+        return mapToProjectDto(saved, null);
     }
 
     // ==================== HELPERS ====================
@@ -700,6 +1227,8 @@ public class PfeServiceImpl implements PfeService {
                     .orElse(null);
         }
 
+        int nbSeancesCahier = (int) cahierSeanceRepository.countByPfeProjetId(p.getId());
+
         return PfeProjectDto.builder()
                 .id(p.getId())
                 .filiereId(p.getFiliere() != null ? p.getFiliere().getId() : null)
@@ -710,20 +1239,63 @@ public class PfeServiceImpl implements PfeService {
                 .technologiesCles(p.getTechnologiesCles())
                 .binomeEtudiants(p.getBinomeEtudiants())
                 .statut(p.getStatut())
+                .phaseCourante(p.getPhaseCourante() != null ? p.getPhaseCourante() : PhasePfe.AVANT_STAGE)
                 .origine(p.getOrigine())
                 .entrepriseAccueil(p.getEntrepriseAccueil())
                 .sujetCatalogueId(p.getSujetCatalogue() != null ? p.getSujetCatalogue().getId() : null)
                 .etudiant1Id(p.getEtudiant1() != null ? p.getEtudiant1().getId() : null)
                 .etudiant1Nom(p.getEtudiant1() != null ? p.getEtudiant1().getPrenom() + " " + p.getEtudiant1().getNom() : null)
+                .etudiant1Email(p.getEtudiant1() != null ? p.getEtudiant1().getEmail() : null)
+                .etudiant1Telephone(p.getEtudiant1() != null ? p.getEtudiant1().getTelephone() : null)
+                .etudiant1Matricule(p.getEtudiant1() != null ? p.getEtudiant1().getMatricule() : null)
                 .etudiant2Id(p.getEtudiant2() != null ? p.getEtudiant2().getId() : null)
                 .etudiant2Nom(p.getEtudiant2() != null ? p.getEtudiant2().getPrenom() + " " + p.getEtudiant2().getNom() : null)
+                .etudiant2Email(p.getEtudiant2() != null ? p.getEtudiant2().getEmail() : null)
+                .etudiant2Telephone(p.getEtudiant2() != null ? p.getEtudiant2().getTelephone() : null)
+                .etudiant2Matricule(p.getEtudiant2() != null ? p.getEtudiant2().getMatricule() : null)
                 .encadrantSouhaiteId(p.getEncadrantSouhaite() != null ? p.getEncadrantSouhaite().getId() : null)
                 .encadrantSouhaiteNom(formatNomProf(p.getEncadrantSouhaite()))
+                .encadrantAcademiqueId(p.getEncadrantAcademique() != null ? p.getEncadrantAcademique().getId() : null)
+                .encadrantAcademiqueNom(formatNomProf(p.getEncadrantAcademique()))
+                .encadrantAcademiqueEmail(p.getEncadrantAcademique() != null ? p.getEncadrantAcademique().getEmail() : null)
+                .encadrantAcademiqueTelephone(p.getEncadrantAcademique() != null ? p.getEncadrantAcademique().getTelephone() : null)
+                .frequenceEncadrement(p.getFrequenceEncadrement() != null ? p.getFrequenceEncadrement() : FrequenceEncadrement.HEBDO_30MIN)
                 .commentaireValidation(p.getCommentaireValidation())
+                .docConventionUrl(p.getDocConventionUrl())
+                .docAssuranceUrl(p.getDocAssuranceUrl())
+                .docFicheDescriptiveUrl(p.getDocFicheDescriptiveUrl())
+                .encadrantEntrepriseNom(p.getEncadrantEntrepriseNom())
+                .encadrantEntrepriseEmail(p.getEncadrantEntrepriseEmail())
+                .encadrantEntrepriseTel(p.getEncadrantEntrepriseTel())
+                .statutVerifStage(p.getStatutVerifStage() != null ? p.getStatutVerifStage() : StatutVerificationStage.NON_SOUMIS)
+                .commentaireVerifStage(p.getCommentaireVerifStage())
+                .dateVerifStage(p.getDateVerifStage())
+                .verifiePar(p.getVerifiePar())
+                .deadlineRapportV1(p.getDeadlineRapportV1())
+                .deadlineRapportV2(p.getDeadlineRapportV2())
+                .rapportV1Titre(p.getRapportV1Titre())
+                .rapportV1Url(p.getRapportV1Url())
+                .rapportV1Contenu(p.getRapportV1Contenu())
+                .rapportV1DeposeLe(p.getRapportV1DeposeLe())
+                .rapportV1Remarques(p.getRapportV1Remarques())
+                .rapportV2Titre(p.getRapportV2Titre())
+                .rapportV2Url(p.getRapportV2Url())
+                .rapportV2Contenu(p.getRapportV2Contenu())
+                .rapportV2DeposeLe(p.getRapportV2DeposeLe())
+                .rapportV2EnvoyeGmail(Boolean.TRUE.equals(p.getRapportV2EnvoyeGmail()))
+                .rapportV2EnvoyeGmailLe(p.getRapportV2EnvoyeGmailLe())
+                .rapportV2DestinataireGmail(p.getRapportV2DestinataireGmail())
+                .nbSeancesCahier(nbSeancesCahier)
+                .remarquesRapporteur(p.getRemarquesRapporteur())
+                .remarquesRapporteurEnvoyeesLe(p.getRemarquesRapporteurEnvoyeesLe())
+                .remarquesRapporteurEnvoyeesA(p.getRemarquesRapporteurEnvoyeesA())
                 .noteFinale(p.getNoteFinale())
                 .mention(p.getMention())
                 .pvVerrouille(p.getPvVerrouille())
                 .dateVerrouillage(p.getDateVerrouillage())
+                .finStageValidee(Boolean.TRUE.equals(p.getFinStageValidee()))
+                .commentaireFinStage(p.getCommentaireFinStage())
+                .dateClotureStage(p.getDateClotureStage())
                 .nbEvaluations(nbEvals)
                 .monRoleJury(monRole)
                 .maNoteSaisie(maNote)
@@ -741,6 +1313,103 @@ public class PfeServiceImpl implements PfeService {
                 .dateSoutenance(j != null ? j.getDateSoutenance() : null)
                 .scoreAffiniteIa(j != null ? j.getScoreAffiniteIa() : null)
                 .justificationIa(j != null ? j.getJustificationIa() : null)
+                .build();
+    }
+
+    private String buildProjectCorpus(PfeProject p, boolean includeRapport) {
+        StringBuilder sb = new StringBuilder();
+        if (p.getTitre() != null) sb.append(p.getTitre()).append(' ');
+        if (p.getResume() != null) sb.append(p.getResume()).append(' ');
+        if (p.getTechnologiesCles() != null) sb.append(p.getTechnologiesCles()).append(' ');
+        if (p.getFiliere() != null && p.getFiliere().getLibelle() != null) sb.append(p.getFiliere().getLibelle()).append(' ');
+        if (includeRapport) {
+            if (p.getRapportV2Contenu() != null) sb.append(p.getRapportV2Contenu()).append(' ');
+            if (p.getRapportV1Contenu() != null) sb.append(p.getRapportV1Contenu()).append(' ');
+        }
+        return sb.toString().toLowerCase(Locale.ROOT);
+    }
+
+    private List<String> extractKeywords(String corpus) {
+        Set<String> stop = Set.of("avec", "pour", "dans", "une", "des", "les", "sur", "par", "est", "qui", "que", "aux", "son", "ses", "chapitre", "et", "de", "du", "la", "le", "un");
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        for (String token : corpus.split("[^a-zA-Z0-9àéèêëîïôùûç+#-]+")) {
+            String clean = token.trim().toLowerCase(Locale.ROOT);
+            if (clean.length() >= 3 && !stop.contains(clean)) {
+                out.add(clean);
+            }
+            if (out.size() >= 15) break;
+        }
+        return new ArrayList<>(out);
+    }
+
+    private double computeAffinityScore(Enseignant e, String corpus) {
+        String spec = (e.getSpecialite() != null ? e.getSpecialite() : "Génie Logiciel").toLowerCase(Locale.ROOT);
+        String[] specTokens = spec.split("[^a-zA-Z0-9àéèêëîïôùûç+#-]+");
+        int matches = 0;
+        int total = 0;
+        for (String tok : specTokens) {
+            String t = tok.trim();
+            if (t.length() >= 2) {
+                total++;
+                if (corpus.contains(t)) {
+                    matches++;
+                }
+            }
+        }
+        double base = 62.0;
+        if (total > 0) {
+            base += ((double) matches / total) * 32.0;
+        }
+        if (isHdr(e)) {
+            base += 3.0;
+        }
+        return Math.min(98.5, Math.max(60.0, base));
+    }
+
+    private int safeAnciennete(Enseignant e) {
+        return e.getAncienneteAnnees() != null ? e.getAncienneteAnnees() : 5;
+    }
+
+    private boolean isHdr(Enseignant e) {
+        String g = e.getGrade() != null ? e.getGrade().toLowerCase(Locale.ROOT) : "";
+        return g.contains("hdr") || g.contains("habilit");
+    }
+
+    private EncadrantRecommandationDto toEncadrantRecoDto(Enseignant e, double score, String justif, boolean reco) {
+        long actifsCount = pfeProjectRepository.countByEncadrantAcademiqueIdAndStatutNot(e.getId(), StatutPfe.REJETE);
+        return EncadrantRecommandationDto.builder()
+                .enseignantId(e.getId())
+                .nomComplet(formatNomProf(e))
+                .email(e.getEmail())
+                .telephone(e.getTelephone())
+                .specialite(e.getSpecialite())
+                .grade(e.getGrade())
+                .ancienneteAnnees(safeAnciennete(e))
+                .typeContrat(e.getTypeContrat() != null ? e.getTypeContrat().name() : "PERMANENT")
+                .encadrementsActifs(actifsCount)
+                .scoreAffinite(Math.round(score * 10.0) / 10.0)
+                .justification(justif)
+                .recommande(reco)
+                .build();
+    }
+
+    private CahierSeanceDto mapCahierToDto(PfeCahierSeance c) {
+        return CahierSeanceDto.builder()
+                .id(c.getId())
+                .pfeProjetId(c.getPfeProjet().getId())
+                .pfeTitre(c.getPfeProjet().getTitre())
+                .etudiants(c.getPfeProjet().getBinomeEtudiants())
+                .encadrantId(c.getEncadrant().getId())
+                .encadrantNom(formatNomProf(c.getEncadrant()))
+                .dateSeance(c.getDateSeance())
+                .heureDebut(c.getHeureDebut())
+                .dureeMinutes(c.getDureeMinutes())
+                .frequence(c.getFrequence())
+                .modeSeance(c.getModeSeance())
+                .travailRealise(c.getTravailRealise())
+                .remarquesEncadrant(c.getRemarquesEncadrant())
+                .prochainesEtapes(c.getProchainesEtapes())
+                .etudiantPresent(c.getEtudiantPresent())
                 .build();
     }
 

@@ -235,6 +235,158 @@ public class PfeAiController {
         return ResponseEntity.ok(pfeService.getPv(id));
     }
 
+    // ================= CYCLE DE VIE STAGE, ENCADREMENTS, CAHIER & RAPPORTS =================
+
+    @PutMapping("/me/documents-stage")
+    @PreAuthorize("hasAnyRole('ETUDIANT','SUPER_ADMIN')")
+    @Operation(summary = "Déposer les documents de stage (Avant Stage) pour vérification par le comité/respo PFE")
+    public ResponseEntity<PfeProjectDto> soumettreDocumentsStage(
+            Authentication authentication,
+            @Valid @RequestBody DocumentsStageRequest request) {
+        String username = authentication != null ? authentication.getName() : "etudiant";
+        return ResponseEntity.ok(pfeService.soumettreDocumentsStage(username, request));
+    }
+
+    @PatchMapping("/{id}/verifier-stage")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE')")
+    @Operation(summary = "Valider ou demander correction des documents de stage (Comité / Respo PFE)")
+    public ResponseEntity<PfeProjectDto> verifierDocumentsStage(
+            Authentication authentication,
+            @PathVariable Long id,
+            @Valid @RequestBody VerifierStageRequest request) {
+        String username = authentication != null ? authentication.getName() : "resp_pfe";
+        return ResponseEntity.ok(pfeService.verifierDocumentsStage(id, username, request));
+    }
+
+    @GetMapping("/{id}/recommander-encadrants")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE','RESPONSABLE_PLANNING')")
+    @Operation(summary = "Recommander des encadrants académiques selon le sujet et technologies du PFE")
+    public ResponseEntity<List<EncadrantRecommandationDto>> recommanderEncadrants(@PathVariable Long id) {
+        return ResponseEntity.ok(pfeService.recommanderEncadrants(id));
+    }
+
+    @PostMapping("/{id}/affecter-encadrant")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE')")
+    @Operation(summary = "Affecter l'encadrant académique et la fréquence des séances (30min/sem ou 1h/15j)")
+    public ResponseEntity<PfeProjectDto> affecterEncadrant(
+            @PathVariable Long id,
+            @Valid @RequestBody AffecterEncadrantRequest request) {
+        return ResponseEntity.ok(pfeService.affecterEncadrant(id, request));
+    }
+
+    @GetMapping("/encadrements/me")
+    @PreAuthorize("hasAnyRole('PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE','SUPER_ADMIN','RESPONSABLE_PFE')")
+    @Operation(summary = "Lister tous les étudiants et PFE affectés en encadrement au professeur connecté (avec contacts)")
+    public ResponseEntity<List<PfeProjectDto>> getMesEncadrements(Authentication authentication) {
+        String username = authentication != null ? authentication.getName() : "prof_permanent";
+        return ResponseEntity.ok(pfeService.getMesEncadrements(username));
+    }
+
+    @GetMapping("/cahier/me")
+    @PreAuthorize("hasAnyRole('PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE','SUPER_ADMIN','RESPONSABLE_PFE')")
+    @Operation(summary = "Consulter le cahier d'encadrement global du professeur connecté")
+    public ResponseEntity<List<CahierSeanceDto>> getMonCahier(Authentication authentication) {
+        String username = authentication != null ? authentication.getName() : "prof_permanent";
+        return ResponseEntity.ok(pfeService.getMonCahierEncadrement(username));
+    }
+
+    @GetMapping("/{id}/cahier")
+    @Operation(summary = "Consulter le cahier d'encadrement d'un projet PFE")
+    public ResponseEntity<List<CahierSeanceDto>> getCahierProjet(@PathVariable Long id) {
+        return ResponseEntity.ok(pfeService.getCahierProjet(id));
+    }
+
+    @PostMapping("/{id}/cahier")
+    @PreAuthorize("hasAnyRole('PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE','SUPER_ADMIN','RESPONSABLE_PFE')")
+    @Operation(summary = "Ajouter une séance au cahier d'encadrement (mois 8 exclu, mois 9+ vérification rapport)")
+    public ResponseEntity<CahierSeanceDto> ajouterSeanceCahier(
+            Authentication authentication,
+            @PathVariable Long id,
+            @Valid @RequestBody CreateCahierSeanceRequest request) {
+        String username = authentication != null ? authentication.getName() : "prof_permanent";
+        boolean isPrivileged = hasRole(authentication, "ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PFE");
+        return new ResponseEntity<>(pfeService.ajouterSeanceCahier(id, username, isPrivileged, request), HttpStatus.CREATED);
+    }
+
+    @PatchMapping("/{id}/deadlines")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE')")
+    @Operation(summary = "Définir les deadlines de dépôt des rapports V1 (à corriger) et V2 (finale)")
+    public ResponseEntity<PfeProjectDto> definirDeadlines(
+            @PathVariable Long id,
+            @RequestBody DeadlinesRapportRequest request) {
+        return ResponseEntity.ok(pfeService.definirDeadlinesRapport(id, request));
+    }
+
+    @PostMapping("/me/rapport")
+    @PreAuthorize("hasAnyRole('ETUDIANT','SUPER_ADMIN')")
+    @Operation(summary = "Déposer la version V1 (à corriger) ou V2 (finale) du rapport PFE")
+    public ResponseEntity<PfeProjectDto> deposerRapportEtudiant(
+            Authentication authentication,
+            @Valid @RequestBody DeposerRapportRequest request) {
+        String username = authentication != null ? authentication.getName() : "etudiant";
+        return ResponseEntity.ok(pfeService.deposerRapportEtudiant(username, request));
+    }
+
+    @PatchMapping("/{id}/rapport-v1/remarques")
+    @PreAuthorize("hasAnyRole('PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE','SUPER_ADMIN','RESPONSABLE_PFE')")
+    @Operation(summary = "Enregistrer les remarques de correction sur la V1 du rapport")
+    public ResponseEntity<PfeProjectDto> enregistrerRemarquesV1(
+            Authentication authentication,
+            @PathVariable Long id,
+            @Valid @RequestBody RemarquesRapportRequest request) {
+        String username = authentication != null ? authentication.getName() : "prof_permanent";
+        boolean isPrivileged = hasRole(authentication, "ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PFE");
+        return ResponseEntity.ok(pfeService.enregistrerRemarquesRapportV1(id, username, isPrivileged, request));
+    }
+
+    @PostMapping("/{id}/rapport-v2/envoyer-gmail")
+    @PreAuthorize("hasAnyRole('PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE','SUPER_ADMIN','RESPONSABLE_PFE')")
+    @Operation(summary = "Envoyer la version finale V2 par Gmail pour vérification")
+    public ResponseEntity<EnvoyerGmailResponse> envoyerRapportV2Gmail(
+            Authentication authentication,
+            @PathVariable Long id) {
+        String username = authentication != null ? authentication.getName() : "prof_permanent";
+        boolean isPrivileged = hasRole(authentication, "ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PFE");
+        return ResponseEntity.ok(pfeService.envoyerRapportV2Gmail(id, username, isPrivileged));
+    }
+
+    @PostMapping("/{id}/analyser-rapport-jury")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE')")
+    @Operation(summary = "Analyser le contenu du rapport et recommander Rapporteur, Examinateur et Président (anciens profs)")
+    public ResponseEntity<RapportAnalysisJuryDto> analyserRapportEtRecommander(@PathVariable Long id) {
+        return ResponseEntity.ok(pfeService.analyserRapportEtRecommanderJury(id));
+    }
+
+    @PostMapping("/{id}/rapporteur-remarques")
+    @PreAuthorize("hasAnyRole('PROFESSEUR_PERMANENT','PROFESSEUR_VACATAIRE','SUPER_ADMIN','RESPONSABLE_PFE')")
+    @Operation(summary = "Envoyer les remarques du rapporteur à l'étudiant et à son professeur encadrant")
+    public ResponseEntity<PfeProjectDto> envoyerRemarquesRapporteur(
+            Authentication authentication,
+            @PathVariable Long id,
+            @Valid @RequestBody RemarquesRapportRequest request) {
+        String username = authentication != null ? authentication.getName() : "prof_permanent";
+        boolean isPrivileged = hasRole(authentication, "ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PFE");
+        return ResponseEntity.ok(pfeService.envoyerRemarquesRapporteur(id, username, isPrivileged, request));
+    }
+
+    @PatchMapping("/{id}/phase")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','RESPONSABLE_FILIERE')")
+    @Operation(summary = "Basculer manuellement la phase du cycle de vie PFE")
+    public ResponseEntity<PfeProjectDto> changerPhase(
+            @PathVariable Long id,
+            @Valid @RequestBody PhasePfeRequest request) {
+        return ResponseEntity.ok(pfeService.changerPhasePfe(id, request.getPhase()));
+    }
+
+    @PostMapping("/{id}/cloturer-fin-stage")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','RESPONSABLE_PFE','PROFESSEUR_PERMANENT')")
+    @Operation(summary = "Clôturer officiellement la phase Après Soutenance / Fin de stage")
+    public ResponseEntity<PfeProjectDto> cloturerFinStage(
+            @PathVariable Long id,
+            @RequestBody(required = false) ClotureFinStageRequest request) {
+        return ResponseEntity.ok(pfeService.cloturerFinStage(id, request));
+    }
+
     // ================= OUTILS IA STATELESS & RH (CONSERVÉS) =================
 
     @PostMapping("/match-jury")

@@ -69,7 +69,13 @@ export function LoginForm() {
 
     try {
       const user = await login(trimmedInput, password, remember);
-      router.replace(user.role === 'ROLE_RESPONSABLE_PLANNING' ? '/timetable' : '/dashboard');
+      if (user.role === 'ROLE_RESPONSABLE_PLANNING') {
+        router.replace('/timetable');
+      } else if (user.role === 'ROLE_RESPONSABLE_PFE') {
+        router.replace('/timetable/pfe');
+      } else {
+        router.replace('/dashboard');
+      }
     } catch (error) {
       setMessage(loginErrorMessage(error));
       announceError();
@@ -144,6 +150,48 @@ export function LoginForm() {
         <span className="forgot-password" role="link" aria-disabled="true" title="Pour réinitialiser votre mot de passe, contactez votre scolarité.">Mot de passe oublié ?</span>
       </div>
       <div className="enter enter-5"><Button type="submit" loading={pending} trailing={<Icon name="arrow" />}>Se connecter</Button></div>
+    </div>
+    <div style={{ marginTop: '1rem', padding: '0.75rem', borderRadius: '0.65rem', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+      <p style={{ margin: '0 0 0.5rem', fontSize: '0.75rem', fontWeight: 700, color: '#334155' }}>
+        Comptes de démonstration (clic pour pré-remplir) :
+      </p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+        {[
+          { u: 'resp_pfe', p: 'Emsi@2026!', label: 'Resp. PFE' },
+          { u: 'prof_permanent', p: 'Emsi@2026!', label: 'Prof. Permanent' },
+          { u: 'prof_vacataire', p: 'Emsi@2026!', label: 'Prof. Vacataire' },
+          { u: 'etudiant', p: 'Emsi@2026!', label: 'Étudiant' },
+          { u: 'resp_filiere', p: 'Emsi@2026!', label: 'Resp. Filière' },
+          { u: 'resp_planning', p: 'Emsi@2026!', label: 'Resp. Planning' },
+          { u: 'resp_scolarite', p: 'Emsi@2026!', label: 'Resp. Scolarité' },
+          { u: 'admin', p: 'Admin@2026!', label: 'Admin' },
+        ].map((acc) => (
+          <button
+            key={acc.u}
+            type="button"
+            disabled={pending}
+            onClick={() => {
+              setEmailOrUsername(acc.u);
+              setPassword(acc.p);
+              setErrors({});
+              setMessage('');
+            }}
+            style={{
+              padding: '0.28rem 0.55rem',
+              fontSize: '0.72rem',
+              fontWeight: 600,
+              borderRadius: '0.4rem',
+              border: emailOrUsername === acc.u ? '1px solid #059669' : '1px solid #cbd5e1',
+              backgroundColor: emailOrUsername === acc.u ? '#ecfdf5' : '#ffffff',
+              color: emailOrUsername === acc.u ? '#065f46' : '#334155',
+              cursor: 'pointer',
+            }}
+            title={`Identifiant : ${acc.u} / Mot de passe : ${acc.p}`}
+          >
+            {acc.label} ({acc.u})
+          </button>
+        ))}
+      </div>
     </div>
     <p className="form-note enter enter-5"><Icon name="lock" /><span>Un accès personnel sécurisé à votre vie académique.</span></p>
     <p className="sr-only" role="status">{pending ? 'Connexion en cours. Veuillez patienter.' : ''}</p>

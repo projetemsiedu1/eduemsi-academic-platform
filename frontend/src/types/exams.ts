@@ -4,12 +4,16 @@ export interface ExamenDto {
   id: number;
   moduleId: number;
   codeModule: string;
+  moduleCode?: string;
   intituleModule: string;
+  moduleIntitule?: string;
   groupeId: number;
   codeGroupe: string;
+  groupeCode?: string;
   effectifGroupe: number;
   salleId: number;
   codeSalle: string;
+  salleCode?: string;
   capaciteSalle: number;
   campusNom: string | null;
   surveillantPrincipalId: number;
@@ -50,10 +54,12 @@ export interface ExamenAffectation {
   salleCode: string;
   numeroPlace: number;
   codePlace: string;
-  statutPresence: "CONVOQUE" | "PRESENT" | "ABSENT" | "RADIE";
+  statutPresence: "CONVOQUE" | "PRESENT" | "ABSENT" | "RADIE" | "FRAUDE_SUSPECTEE" | (string & {});
   notifie: boolean;
   estRadie: boolean;
 }
+
+export type ExamenAffectationDto = ExamenAffectation;
 
 export interface ConvocationEtudiant {
   affectationId: number;

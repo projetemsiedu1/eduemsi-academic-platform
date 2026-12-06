@@ -16,7 +16,12 @@ import {
 } from "lucide-react";
 import { ApiClient, ApiError } from "@/lib/api-client";
 import type { EtudiantProfil } from "@/types/student";
-import type { PfeProjectDto, SujetCatalogueDto } from "@/types/pfe";
+import type {
+  CahierSeanceDto,
+  PfeProjectDto,
+  PhasePfe,
+  SujetCatalogueDto,
+} from "@/types/pfe";
 
 interface CamaradeOption {
   id: number;
@@ -32,23 +37,22 @@ interface TeacherOption {
   specialite?: string;
 }
 
-const STEPS = [
-  { key: "SOUMIS", label: "Sujet soumis" },
-  { key: "EN_ATTENTE_JURY", label: "Validé filière" },
-  { key: "JURY_AFFECTE", label: "Jury affecté" },
-  { key: "SOUTENU", label: "Soutenance & PV" },
+const STEPS: { key: PhasePfe; label: string }[] = [
+  { key: "AVANT_STAGE", label: "Avant Stage (Docs)" },
+  { key: "DURANT_STAGE", label: "Durant Stage (Suivi)" },
+  { key: "AVANT_SOUTENANCE", label: "Avant Soutenance" },
+  { key: "SOUTENANCE", label: "Soutenance" },
+  { key: "APRES_SOUTENANCE", label: "Fin Stage" },
 ];
 
-function stepIndex(statut: string): number {
-  if (statut === "SOUMIS") return 0;
-  if (statut === "EN_ATTENTE_JURY") return 1;
-  if (statut === "JURY_AFFECTE") return 2;
-  if (statut === "SOUTENU" || statut === "AJOURNE") return 3;
-  return 0;
+function stepIndex(phase?: PhasePfe): number {
+  const idx = STEPS.findIndex((s) => s.key === phase);
+  return idx >= 0 ? idx : 0;
 }
 
 export function StudentPfeTab({ profil }: { profil: EtudiantProfil | null }) {
   const [pfe, setPfe] = useState<PfeProjectDto | null>(null);
+  const [cahier, setCahier] = useState<CahierSeanceDto[]>([]);
   const [sujets, setSujets] = useState<SujetCatalogueDto[]>([]);
   const [camarades, setCamarades] = useState<CamaradeOption[]>([]);
   const [teachers, setTeachers] = useState<TeacherOption[]>([]);
@@ -68,6 +72,20 @@ export function StudentPfeTab({ profil }: { profil: EtudiantProfil | null }) {
   // Catalogue binôme
   const [binomeCatalogueId, setBinomeCatalogueId] = useState("");
 
+  // Avant Stage : Documents à vérifier par le comité / respo PFE
+  const [docConvention, setDocConvention] = useState("");
+  const [docAssurance, setDocAssurance] = useState("");
+  const [docFiche, setDocFiche] = useState("");
+  const [encEntNom, setEncEntNom] = useState("");
+  const [encEntEmail, setEncEntEmail] = useState("");
+  const [encEntTel, setEncEntTel] = useState("");
+
+  // Durant Stage : Dépôt Rapport V1 / V2
+  const [rapportVersion, setRapportVersion] = useState<"V1" | "V2">("V1");
+  const [rapportTitre, setRapportTitre] = useState("");
+  const [rapportUrl, setRapportUrl] = useState("");
+  const [rapportContenu, setRapportContenu] = useState("");
+
   async function loadPfeData() {
     setLoading(true);
     setError("");
@@ -80,7 +98,25 @@ export function StudentPfeTab({ profil }: { profil: EtudiantProfil | null }) {
 
       if (meRes.status === "fulfilled") {
         const val = meRes.value;
-        setPfe(val && typeof val === "object" && "id" in val && val.id ? val : null);
+        const proj = val && typeof val === "object" && "id" in val && val.id ? val : null;
+        setPfe(proj);
+        if (proj) {
+          setDocConvention(proj.docConventionUrl || "");
+          setDocAssurance(proj.docAssuranceUrl || "");
+          setDocFiche(proj.docFicheDescriptiveUrl || "");
+          setEncEntNom(proj.encadrantEntrepriseNom || "");
+          setEncEntEmail(proj.encadrantEntrepriseEmail || "");
+          setEncEntTel(proj.encadrantEntrepriseTel || "");
+          if (proj.rapportV1Titre && !proj.rapportV2Titre) {
+            setRapportVersion("V2");
+          }
+          try {
+            const cah = await ApiClient.get<CahierSeanceDto[]>(`/pfe/${proj.id}/cahier`);
+            setCahier(Array.isArray(cah) ? cah : []);
+          } catch {
+            setCahier([]);
+          }
+        }
       }
       if (sujetsRes.status === "fulfilled" && Array.isArray(sujetsRes.value)) {
         setSujets(sujetsRes.value);
@@ -130,6 +166,55 @@ export function StudentPfeTab({ profil }: { profil: EtudiantProfil | null }) {
       setNotice("Votre sujet de stage PFE a été soumis pour validation !");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Erreur lors de la soumission du sujet.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSoumettreDocumentsStage(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await ApiClient.put<PfeProjectDto>("/pfe/me/documents-stage", {
+        docConventionUrl: docConvention,
+        docAssuranceUrl: docAssurance,
+        docFicheDescriptiveUrl: docFiche,
+        encadrantEntrepriseNom: encEntNom,
+        encadrantEntrepriseEmail: encEntEmail,
+        encadrantEntrepriseTel: encEntTel,
+      });
+      setPfe(updated);
+      setNotice("Documents de stage envoyés pour vérification par le Responsable / Comité PFE !");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erreur lors de l'envoi des documents.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeposerRapport(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await ApiClient.post<PfeProjectDto>("/pfe/me/rapport", {
+        version: rapportVersion,
+        titre: rapportTitre,
+        url: rapportUrl,
+        contenu: rapportContenu,
+      });
+      setPfe(updated);
+      setRapportTitre("");
+      setRapportUrl("");
+      setRapportContenu("");
+      setNotice(`Rapport ${rapportVersion} déposé avec succès !`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Erreur lors du dépôt du rapport.");
     } finally {
       setBusy(false);
     }
@@ -367,11 +452,11 @@ export function StudentPfeTab({ profil }: { profil: EtudiantProfil | null }) {
       ) : (
         /* SUIVI DU PROJET PFE ACTIF */
         <div style={{ display: "grid", gap: "1.25rem" }}>
-          {/* STEPPER D'AVANCEMENT */}
+          {/* STEPPER D'AVANCEMENT 5 PHASES */}
           <div style={{ backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1.25rem" }}>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "0.75rem" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "0.6rem" }}>
               {STEPS.map((st, idx) => {
-                const cur = stepIndex(pfe.statut);
+                const cur = stepIndex(pfe.phaseCourante);
                 const done = idx <= cur;
                 return (
                   <div
@@ -384,12 +469,12 @@ export function StudentPfeTab({ profil }: { profil: EtudiantProfil | null }) {
                       color: done ? "#065f46" : "var(--muted)",
                       display: "flex",
                       alignItems: "center",
-                      gap: "0.5rem",
-                      fontSize: "0.82rem",
+                      gap: "0.45rem",
+                      fontSize: "0.8rem",
                       fontWeight: done ? 700 : 500,
                     }}
                   >
-                    <CheckCircle2 size={16} />
+                    <CheckCircle2 size={15} />
                     <span>{idx + 1}. {st.label}</span>
                   </div>
                 );
@@ -446,6 +531,176 @@ export function StudentPfeTab({ profil }: { profil: EtudiantProfil | null }) {
                   <FileText size={16} />
                   Consulter & Imprimer le PV Officiel (PDF)
                 </Link>
+              </div>
+            )}
+          </div>
+
+          {/* AVANT STAGE : DOCUMENTS A VERIFIER PAR LE COMITE / RESPO PFE */}
+          <div style={{ backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1.5rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem", marginBottom: "1rem" }}>
+              <h4 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 700 }}>
+                1. Avant Stage · Documents & Vérification Comité / Respo PFE
+              </h4>
+              <span
+                style={{
+                  fontSize: "0.75rem",
+                  fontWeight: 700,
+                  padding: "0.2rem 0.6rem",
+                  borderRadius: "9999px",
+                  backgroundColor:
+                    pfe.statutVerifStage === "VALIDE"
+                      ? "#d1fae5"
+                      : pfe.statutVerifStage === "EN_ATTENTE"
+                        ? "#fef3c7"
+                        : pfe.statutVerifStage === "A_CORRIGER"
+                          ? "#fee2e2"
+                          : "#f1f5f9",
+                  color:
+                    pfe.statutVerifStage === "VALIDE"
+                      ? "#065f46"
+                      : pfe.statutVerifStage === "EN_ATTENTE"
+                        ? "#92400e"
+                        : pfe.statutVerifStage === "A_CORRIGER"
+                          ? "#991b1b"
+                          : "#475569",
+                }}
+              >
+                Statut : {pfe.statutVerifStage || "NON_SOUMIS"}
+              </span>
+            </div>
+
+            {pfe.commentaireVerifStage && (
+              <div style={{ padding: "0.65rem 0.85rem", borderRadius: "0.5rem", backgroundColor: "#f8fafc", border: "1px solid var(--border)", fontSize: "0.84rem", marginBottom: "1rem" }}>
+                <strong>Avis du comité ({pfe.verifiePar || "Respo PFE"}) :</strong> {pfe.commentaireVerifStage}
+              </div>
+            )}
+
+            <form onSubmit={handleSoumettreDocumentsStage} style={{ display: "grid", gap: "0.85rem" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.75rem" }}>
+                <div className="planning-field">
+                  <label htmlFor="doc-conv">Convention de stage (fichier/lien) *</label>
+                  <input id="doc-conv" required value={docConvention} onChange={(e) => setDocConvention(e.target.value)} placeholder="convention_stage_2026.pdf" />
+                </div>
+                <div className="planning-field">
+                  <label htmlFor="doc-assur">Attestation d&apos;assurance *</label>
+                  <input id="doc-assur" required value={docAssurance} onChange={(e) => setDocAssurance(e.target.value)} placeholder="assurance_2026.pdf" />
+                </div>
+                <div className="planning-field">
+                  <label htmlFor="doc-fiche">Fiche descriptive / Lettre *</label>
+                  <input id="doc-fiche" required value={docFiche} onChange={(e) => setDocFiche(e.target.value)} placeholder="fiche_descriptive.pdf" />
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "0.75rem" }}>
+                <div className="planning-field">
+                  <label htmlFor="enc-ent-nom">Encadrant entreprise (Nom)</label>
+                  <input id="enc-ent-nom" value={encEntNom} onChange={(e) => setEncEntNom(e.target.value)} placeholder="Nom tuteur entreprise" />
+                </div>
+                <div className="planning-field">
+                  <label htmlFor="enc-ent-mail">Email encadrant entreprise</label>
+                  <input id="enc-ent-mail" type="email" value={encEntEmail} onChange={(e) => setEncEntEmail(e.target.value)} placeholder="tuteur@entreprise.com" />
+                </div>
+                <div className="planning-field">
+                  <label htmlFor="enc-ent-tel">Tél. encadrant entreprise</label>
+                  <input id="enc-ent-tel" value={encEntTel} onChange={(e) => setEncEntTel(e.target.value)} placeholder="06..." />
+                </div>
+              </div>
+
+              <div>
+                <button type="submit" className="planning-primary" disabled={busy}>
+                  {busy ? "Envoi..." : "Soumettre / Mettre à jour les documents de stage"}
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* DURANT STAGE : ENCADRANT, CAHIER & DEPOT RAPPORT V1/V2 */}
+          <div style={{ backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1.5rem", display: "grid", gap: "1.1rem" }}>
+            <h4 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 700 }}>
+              2. Durant Stage · Encadrement, Cahier & Dépôt des Rapports (V1 / V2)
+            </h4>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "0.75rem" }}>
+              <div style={{ padding: "0.85rem", borderRadius: "0.55rem", backgroundColor: "#ecfdf5", border: "1px solid #a7f3d0", fontSize: "0.84rem" }}>
+                <div style={{ fontWeight: 700, color: "#065f46", marginBottom: "0.25rem" }}>Encadrant Académique Affecté</div>
+                <div><strong>{pfe.encadrantAcademiqueNom || pfe.encadrantNom || "En attente d'affectation"}</strong></div>
+                {pfe.encadrantAcademiqueEmail && <div>Email : {pfe.encadrantAcademiqueEmail}</div>}
+                {pfe.encadrantAcademiqueTelephone && <div>Tél : {pfe.encadrantAcademiqueTelephone}</div>}
+                <div style={{ marginTop: "0.25rem", color: "#047857", fontWeight: 600 }}>
+                  Rythme : {pfe.frequenceEncadrement === "QUINZAINE_1H" ? "1h / 15 jours" : "30 min / semaine"} (Mois 8 exclu · Mois 9+ vérif. rapport)
+                </div>
+              </div>
+
+              <div style={{ padding: "0.85rem", borderRadius: "0.55rem", backgroundColor: "#f8fafc", border: "1px solid var(--border)", fontSize: "0.84rem" }}>
+                <div style={{ fontWeight: 700, marginBottom: "0.25rem" }}>Deadlines & État des Rapports</div>
+                <div><strong>V1 (à corriger) :</strong> {pfe.rapportV1Titre ? `✓ ${pfe.rapportV1Titre}` : "Non déposée"} {pfe.deadlineRapportV1 ? `(DL : ${pfe.deadlineRapportV1})` : ""}</div>
+                <div><strong>V2 (finale) :</strong> {pfe.rapportV2Titre ? `✓ ${pfe.rapportV2Titre}` : "Non déposée"} {pfe.deadlineRapportV2 ? `(DL : ${pfe.deadlineRapportV2})` : ""}</div>
+                {pfe.rapportV2EnvoyeGmail && (
+                  <div style={{ color: "#4338ca", fontWeight: 600, marginTop: "0.2rem" }}>
+                    ✓ V2 envoyée par l&apos;encadrant via Gmail pour vérification
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {pfe.rapportV1Remarques && (
+              <div style={{ padding: "0.8rem", borderRadius: "0.5rem", backgroundColor: "#fffbeb", border: "1px solid #fde68a", fontSize: "0.84rem", color: "#92400e" }}>
+                <strong>Corrections demandées par l&apos;encadrant sur V1 :</strong> {pfe.rapportV1Remarques}
+              </div>
+            )}
+
+            {pfe.remarquesRapporteur && (
+              <div style={{ padding: "0.8rem", borderRadius: "0.5rem", backgroundColor: "#eef2ff", border: "1px solid #c7d2fe", fontSize: "0.84rem", color: "#312e81" }}>
+                <strong>Remarques du Rapporteur (avant soutenance) :</strong> {pfe.remarquesRapporteur}
+              </div>
+            )}
+
+            <form onSubmit={handleDeposerRapport} style={{ display: "grid", gap: "0.75rem", padding: "1rem", borderRadius: "0.6rem", backgroundColor: "var(--background)", border: "1px solid var(--border)" }}>
+              <div style={{ fontWeight: 700, fontSize: "0.92rem" }}>Déposer une version du rapport</div>
+              <div style={{ display: "grid", gridTemplateColumns: "180px 1fr 1fr", gap: "0.75rem" }}>
+                <div className="planning-field">
+                  <label htmlFor="rap-ver">Version</label>
+                  <select id="rap-ver" value={rapportVersion} onChange={(e) => setRapportVersion(e.target.value as "V1" | "V2")}>
+                    <option value="V1">V1 (À corriger)</option>
+                    <option value="V2">V2 (Finale)</option>
+                  </select>
+                </div>
+                <div className="planning-field">
+                  <label htmlFor="rap-tit">Titre du document *</label>
+                  <input id="rap-tit" required value={rapportTitre} onChange={(e) => setRapportTitre(e.target.value)} placeholder="Rapport PFE V1 / V2" />
+                </div>
+                <div className="planning-field">
+                  <label htmlFor="rap-url">Lien / Fichier PDF *</label>
+                  <input id="rap-url" required value={rapportUrl} onChange={(e) => setRapportUrl(e.target.value)} placeholder="rapport_pfe_v1.pdf" />
+                </div>
+              </div>
+              <div className="planning-field">
+                <label htmlFor="rap-cnt">Contenu / Résumé détaillé des chapitres (analysé pour recommander le rapporteur) *</label>
+                <textarea id="rap-cnt" rows={3} required value={rapportContenu} onChange={(e) => setRapportContenu(e.target.value)} placeholder="Collez la table des matières, le résumé technique et les mots-clés du rapport..." />
+              </div>
+              <div>
+                <button type="submit" className="planning-primary" disabled={busy}>
+                  {busy ? "Dépôt..." : `Déposer le Rapport ${rapportVersion}`}
+                </button>
+              </div>
+            </form>
+
+            {cahier.length > 0 && (
+              <div>
+                <h5 style={{ margin: "0 0 0.5rem", fontSize: "0.92rem", fontWeight: 700 }}>
+                  Mon Cahier d&apos;Encadrement ({cahier.length} séance{cahier.length > 1 ? "s" : ""})
+                </h5>
+                <div style={{ display: "grid", gap: "0.5rem" }}>
+                  {cahier.map((s) => (
+                    <div key={s.id} style={{ padding: "0.7rem", borderRadius: "0.5rem", border: "1px solid var(--border)", fontSize: "0.82rem" }}>
+                      <div style={{ fontWeight: 700 }}>
+                        {s.dateSeance} ({s.dureeMinutes} min) · {s.modeSeance === "VERIFICATION_RAPPORT" ? "Mois 9+ Vérification Rapport" : "Suivi Technique"}
+                      </div>
+                      <div>{s.travailRealise}</div>
+                      {s.remarquesEncadrant && <div style={{ color: "var(--muted)" }}>Remarques : {s.remarquesEncadrant}</div>}
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>

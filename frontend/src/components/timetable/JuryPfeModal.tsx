@@ -3,11 +3,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Modal } from "@/components/ui/modal";
 import { ApiClient, ApiError } from "@/lib/api-client";
-import { Sparkles, CheckCircle2, AlertTriangle } from "lucide-react";
+import { Sparkles, CheckCircle2, AlertTriangle, FileSearch } from "lucide-react";
 import type {
   MatchJuryResponse,
   PfeProjectDto,
   PlanifierSoutenanceRequest,
+  RapportAnalysisJuryDto,
 } from "@/types/pfe";
 
 interface TeacherOption {
@@ -16,6 +17,7 @@ interface TeacherOption {
   prenom: string;
   grade?: string;
   specialite?: string;
+  ancienneteAnnees?: number;
 }
 
 interface SalleOption {
@@ -39,6 +41,7 @@ export function JuryPfeModal({
   const [teachers, setTeachers] = useState<TeacherOption[]>([]);
   const [salles, setSalles] = useState<SalleOption[]>([]);
   const [aiMatch, setAiMatch] = useState<MatchJuryResponse | null>(null);
+  const [rapportAnalysis, setRapportAnalysis] = useState<RapportAnalysisJuryDto | null>(null);
   const [loadingAi, setLoadingAi] = useState(false);
 
   const [encadrantId, setEncadrantId] = useState("");
@@ -100,6 +103,23 @@ export function JuryPfeModal({
       cancelled = true;
     };
   }, [open, projet]);
+
+  async function runRapportAnalysis(pfeId: number) {
+    setLoadingAi(true);
+    setError("");
+    try {
+      const res = await ApiClient.post<RapportAnalysisJuryDto>(`/pfe/${pfeId}/analyser-rapport-jury`, {});
+      setRapportAnalysis(res);
+      if (res.encadrantActuel?.enseignantId) setEncadrantId(String(res.encadrantActuel.enseignantId));
+      if (res.rapporteurRecommande?.enseignantId) setRapporteurId(String(res.rapporteurRecommande.enseignantId));
+      if (res.examinateurRecommande?.enseignantId) setExaminateurIaId(String(res.examinateurRecommande.enseignantId));
+      if (res.presidentRecommande?.enseignantId) setPresidentHdrId(String(res.presidentRecommande.enseignantId));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Échec de l'analyse du contenu du rapport.");
+    } finally {
+      setLoadingAi(false);
+    }
+  }
 
   async function runAiSuggestion(pfeId: number) {
     setLoadingAi(true);
@@ -185,25 +205,62 @@ export function JuryPfeModal({
             Composition suggérée selon l&apos;affinité IA et la règle BR-PFE-07
           </span>
           {projet && (
-            <button
-              type="button"
-              disabled={loadingAi || busy}
-              onClick={() => void runAiSuggestion(projet.id)}
-              style={{
-                padding: "0.4rem 0.75rem",
-                borderRadius: "0.4rem",
-                border: "1px solid #10b981",
-                backgroundColor: "#ecfdf5",
-                color: "#065f46",
-                fontSize: "0.8rem",
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              {loadingAi ? "Analyse IA en cours..." : "Recalculer par IA"}
-            </button>
+            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                disabled={loadingAi || busy}
+                onClick={() => void runRapportAnalysis(projet.id)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.35rem",
+                  padding: "0.4rem 0.75rem",
+                  borderRadius: "0.4rem",
+                  border: "1px solid #6366f1",
+                  backgroundColor: "#eef2ff",
+                  color: "#3730a3",
+                  fontSize: "0.8rem",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                <FileSearch size={14} />
+                Analyser Rapport (Rapporteur & Ancien Président)
+              </button>
+              <button
+                type="button"
+                disabled={loadingAi || busy}
+                onClick={() => void runAiSuggestion(projet.id)}
+                style={{
+                  padding: "0.4rem 0.75rem",
+                  borderRadius: "0.4rem",
+                  border: "1px solid #10b981",
+                  backgroundColor: "#ecfdf5",
+                  color: "#065f46",
+                  fontSize: "0.8rem",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {loadingAi ? "Analyse en cours..." : "Recalculer par IA"}
+              </button>
+            </div>
           )}
         </div>
+
+        {rapportAnalysis && (
+          <div style={{ padding: "0.85rem 1rem", borderRadius: "0.5rem", backgroundColor: "#eef2ff", border: "1px solid #c7d2fe", fontSize: "0.82rem", color: "#312e81" }}>
+            <div style={{ fontWeight: 700, marginBottom: "0.3rem" }}>
+              Analyse du contenu ({rapportAnalysis.sourceAnalysee})
+            </div>
+            <div>{rapportAnalysis.resumeAnalyse}</div>
+            {rapportAnalysis.motsClesDetectes.length > 0 && (
+              <div style={{ marginTop: "0.35rem", fontSize: "0.76rem", color: "#4338ca" }}>
+                <strong>Mots-clés détectés :</strong> {rapportAnalysis.motsClesDetectes.join(", ")}
+              </div>
+            )}
+          </div>
+        )}
 
         {aiMatch && (
           <div style={{ padding: "0.75rem 1rem", borderRadius: "0.5rem", backgroundColor: "#ecfdf5", border: "1px solid #a7f3d0", fontSize: "0.82rem", color: "#065f46" }}>

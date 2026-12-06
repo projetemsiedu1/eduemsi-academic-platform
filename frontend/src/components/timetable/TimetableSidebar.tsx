@@ -16,55 +16,36 @@ import {
   ShieldCheck,
   Award,
 } from "lucide-react";
-import { logout } from "@/lib/auth";
+import { logout, roleLabel, type AcademicUser } from "@/lib/auth";
 import { useTimetable } from "@/context/TimetableContext";
+
 export function TimetableSidebar({
+  user,
   onCloseMobile,
 }: {
+  user?: AcademicUser | null;
   onCloseMobile?: () => void;
 }) {
   const pathname = usePathname(),
     router = useRouter();
   const { verificationReport } = useTimetable();
-  const links = [
-    { href: "/timetable", label: "Vue d’ensemble", icon: LayoutDashboard },
-    {
-      href: "/timetable/resources",
-      label: "Ressources académiques",
-      icon: Layers,
-    },
-    { href: "/timetable/groups", label: "Planning des groupes", icon: Users },
-    {
-      href: "/timetable/teachers",
-      label: "Planning des enseignants",
-      icon: GraduationCap,
-    },
-    {
-      href: "/timetable/constraints",
-      label: "Planifier les cours",
-      icon: Sliders,
-    },
-    {
-      href: "/timetable/exams",
-      label: "Planning des examens",
-      icon: BookOpen,
-    },
-    {
-      href: "/timetable/pfe",
-      label: "PFE & Soutenances",
-      icon: Award,
-    },
-    {
-      href: "/timetable/student",
-      label: "Espace Étudiant",
-      icon: UserCheck,
-    },
-    {
-      href: "/timetable/teacher",
-      label: "Espace Enseignant",
-      icon: ShieldCheck,
-    },
+  const role = user?.role ?? "";
+  const isPlanningAdmin = ["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING"].includes(role);
+
+  const allLinks = [
+    { href: "/timetable", label: "Vue d’ensemble", icon: LayoutDashboard, roles: ["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING"] },
+    { href: "/timetable/resources", label: "Ressources académiques", icon: Layers, roles: ["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING"] },
+    { href: "/timetable/groups", label: "Planning des groupes", icon: Users, roles: ["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING"] },
+    { href: "/timetable/teachers", label: "Planning des enseignants", icon: GraduationCap, roles: ["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING"] },
+    { href: "/timetable/constraints", label: "Planifier les cours", icon: Sliders, roles: ["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING"] },
+    { href: "/timetable/exams", label: "Planning des examens", icon: BookOpen, roles: ["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING"] },
+    { href: "/timetable/pfe", label: "PFE & Soutenances", icon: Award, roles: ["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING", "ROLE_RESPONSABLE_PFE", "ROLE_RESPONSABLE_FILIERE"] },
+    { href: "/timetable/student", label: "Espace Étudiant", icon: UserCheck, roles: ["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING", "ROLE_ETUDIANT"] },
+    { href: "/timetable/teacher", label: "Espace Enseignant", icon: ShieldCheck, roles: ["ROLE_SUPER_ADMIN", "ROLE_RESPONSABLE_PLANNING", "ROLE_PROFESSEUR_PERMANENT", "ROLE_PROFESSEUR_VACATAIRE"] },
   ];
+
+  const links = role ? allLinks.filter((l) => l.roles.includes(role)) : allLinks;
+
   return (
     <aside className="planning-sidebar">
       <div className="planning-brand">
@@ -81,7 +62,9 @@ export function TimetableSidebar({
           </button>
         )}
       </div>
-      <p className="planning-workspace-name">Responsable planning</p>
+      <p className="planning-workspace-name">
+        {user ? roleLabel(user.role) : "Espace académique"}
+      </p>
       <nav aria-label="Planification">
         {links.map((link) => (
           <Link
@@ -92,7 +75,8 @@ export function TimetableSidebar({
           >
             <link.icon size={18} />
             <span>{link.label}</span>
-            {link.href.endsWith("/constraints") &&
+            {isPlanningAdmin &&
+              link.href.endsWith("/constraints") &&
               verificationReport.conflits.length > 0 && (
                 <span className="planning-count">
                   {verificationReport.conflits.length}
@@ -102,10 +86,12 @@ export function TimetableSidebar({
         ))}
       </nav>
       <div className="planning-sidebar-bottom">
-        <p>
-          {verificationReport.totalSeancesVerifiees} séances ·{" "}
-          {verificationReport.conflits.length} anomalies détectées
-        </p>
+        {isPlanningAdmin && (
+          <p>
+            {verificationReport.totalSeancesVerifiees} séances ·{" "}
+            {verificationReport.conflits.length} anomalies détectées
+          </p>
+        )}
         <Link href="/dashboard">
           <ArrowLeft size={16} />
           Mon espace

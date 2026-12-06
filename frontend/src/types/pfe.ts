@@ -6,6 +6,21 @@ export type StatutPfe =
   | "AJOURNE"
   | "REJETE";
 
+export type PhasePfe =
+  | "AVANT_STAGE"
+  | "DURANT_STAGE"
+  | "AVANT_SOUTENANCE"
+  | "SOUTENANCE"
+  | "APRES_SOUTENANCE";
+
+export type StatutVerificationStage =
+  | "NON_SOUMIS"
+  | "EN_ATTENTE"
+  | "VALIDE"
+  | "A_CORRIGER";
+
+export type FrequenceEncadrement = "HEBDO_30MIN" | "QUINZAINE_1H";
+
 export type OriginePfe = "STAGE_ENTREPRISE" | "CATALOGUE";
 
 export interface PfeProjectDto {
@@ -18,20 +33,73 @@ export interface PfeProjectDto {
   technologiesCles: string | null;
   binomeEtudiants: string;
   statut: StatutPfe;
+  phaseCourante: PhasePfe;
   origine: OriginePfe;
   entrepriseAccueil: string | null;
   sujetCatalogueId: number | null;
+
   etudiant1Id: number | null;
   etudiant1Nom: string | null;
+  etudiant1Email: string | null;
+  etudiant1Telephone: string | null;
+  etudiant1Matricule: string | null;
   etudiant2Id: number | null;
   etudiant2Nom: string | null;
+  etudiant2Email: string | null;
+  etudiant2Telephone: string | null;
+  etudiant2Matricule: string | null;
+
   encadrantSouhaiteId: number | null;
   encadrantSouhaiteNom: string | null;
+  encadrantAcademiqueId: number | null;
+  encadrantAcademiqueNom: string | null;
+  encadrantAcademiqueEmail: string | null;
+  encadrantAcademiqueTelephone: string | null;
+  frequenceEncadrement: FrequenceEncadrement;
   commentaireValidation: string | null;
+
+  // Avant stage
+  docConventionUrl: string | null;
+  docAssuranceUrl: string | null;
+  docFicheDescriptiveUrl: string | null;
+  encadrantEntrepriseNom: string | null;
+  encadrantEntrepriseEmail: string | null;
+  encadrantEntrepriseTel: string | null;
+  statutVerifStage: StatutVerificationStage;
+  commentaireVerifStage: string | null;
+  dateVerifStage: string | null;
+  verifiePar: string | null;
+
+  // Durant stage : deadlines, rapport V1/V2 & cahier
+  deadlineRapportV1: string | null;
+  deadlineRapportV2: string | null;
+  rapportV1Titre: string | null;
+  rapportV1Url: string | null;
+  rapportV1Contenu: string | null;
+  rapportV1DeposeLe: string | null;
+  rapportV1Remarques: string | null;
+  rapportV2Titre: string | null;
+  rapportV2Url: string | null;
+  rapportV2Contenu: string | null;
+  rapportV2DeposeLe: string | null;
+  rapportV2EnvoyeGmail: boolean;
+  rapportV2EnvoyeGmailLe: string | null;
+  rapportV2DestinataireGmail: string | null;
+  nbSeancesCahier: number;
+
+  // Avant soutenance : remarques du rapporteur
+  remarquesRapporteur: string | null;
+  remarquesRapporteurEnvoyeesLe: string | null;
+  remarquesRapporteurEnvoyeesA: string | null;
+
+  // Soutenance & fin de stage
   noteFinale: number | null;
   mention: string | null;
   pvVerrouille: boolean;
   dateVerrouillage: string | null;
+  finStageValidee: boolean;
+  commentaireFinStage: string | null;
+  dateClotureStage: string | null;
   nbEvaluations: number;
   monRoleJury: string | null;
   maNoteSaisie: number | null;
@@ -50,6 +118,62 @@ export interface PfeProjectDto {
   dateSoutenance: string | null;
   scoreAffiniteIa: number | null;
   justificationIa: string | null;
+}
+
+export interface EncadrantRecommandationDto {
+  enseignantId: number;
+  nomComplet: string;
+  email: string;
+  telephone: string | null;
+  specialite: string | null;
+  grade: string | null;
+  ancienneteAnnees: number;
+  typeContrat: string;
+  encadrementsActifs: number;
+  scoreAffinite: number;
+  justification: string;
+  recommande: boolean;
+}
+
+export interface CahierSeanceDto {
+  id: number;
+  pfeProjetId: number;
+  pfeTitre: string;
+  etudiants: string;
+  encadrantId: number;
+  encadrantNom: string;
+  dateSeance: string;
+  heureDebut: string;
+  dureeMinutes: number;
+  frequence: FrequenceEncadrement;
+  modeSeance: string;
+  travailRealise: string;
+  remarquesEncadrant: string | null;
+  prochainesEtapes: string | null;
+  etudiantPresent: boolean;
+}
+
+export interface RapportAnalysisJuryDto {
+  pfeProjetId: number;
+  sourceAnalysee: string;
+  motsClesDetectes: string[];
+  resumeAnalyse: string;
+  encadrantActuel: EncadrantRecommandationDto;
+  rapporteurRecommande: EncadrantRecommandationDto;
+  examinateurRecommande: EncadrantRecommandationDto;
+  presidentRecommande: EncadrantRecommandationDto;
+  candidatsRapporteurs: EncadrantRecommandationDto[];
+  candidatsExaminateurs: EncadrantRecommandationDto[];
+  candidatsPresidentsAnciens: EncadrantRecommandationDto[];
+}
+
+export interface EnvoyerGmailResponse {
+  envoye: boolean;
+  destinataires: string;
+  sujetEmail: string;
+  gmailComposeUrl: string;
+  horodatage: string;
+  message: string;
 }
 
 export interface SujetCatalogueDto {

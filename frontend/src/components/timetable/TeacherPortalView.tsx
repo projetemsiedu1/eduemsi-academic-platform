@@ -4,10 +4,11 @@ import { useState } from "react";
 import { TimetableHeader } from "@/components/timetable/TimetableHeader";
 import { TeacherSurveillances } from "@/components/timetable/TeacherSurveillances";
 import { TeacherJurysTab, TeacherSujetsTab } from "@/components/timetable/TeacherPfeSection";
+import { TeacherEncadrementsTab } from "@/components/timetable/TeacherEncadrementsTab";
 import { GraduationCap, ShieldCheck, Clock, Users } from "lucide-react";
 
 export function TeacherPortalView() {
-  const [activeTab, setActiveTab] = useState<"SURVEILLANCES" | "COURS" | "SUJETS" | "JURYS">("SURVEILLANCES");
+  const [activeTab, setActiveTab] = useState<"ENCADREMENTS" | "SURVEILLANCES" | "COURS" | "SUJETS" | "JURYS">("ENCADREMENTS");
 
   return (
     <div className="planning-overview">
@@ -57,6 +58,23 @@ export function TeacherPortalView() {
 
       {/* ONGLETS NAVIGATION */}
       <div style={{ display: "flex", gap: "0.5rem", borderBottom: "1px solid var(--border)", marginBottom: "1.5rem", flexWrap: "wrap" }}>
+        <button
+          onClick={() => setActiveTab("ENCADREMENTS")}
+          style={{
+            padding: "0.75rem 1.25rem",
+            fontWeight: 600,
+            fontSize: "0.875rem",
+            borderBottom: activeTab === "ENCADREMENTS" ? "2px solid #059669" : "2px solid transparent",
+            color: activeTab === "ENCADREMENTS" ? "#059669" : "var(--muted)",
+            background: "none",
+            borderTop: 0,
+            borderLeft: 0,
+            borderRight: 0,
+            cursor: "pointer",
+          }}
+        >
+          Mes Encadrements & Cahier PFE
+        </button>
         <button
           onClick={() => setActiveTab("SURVEILLANCES")}
           style={{
@@ -127,6 +145,7 @@ export function TeacherPortalView() {
         </button>
       </div>
 
+      {activeTab === "ENCADREMENTS" && <TeacherEncadrementsTab />}
       {activeTab === "SURVEILLANCES" && <TeacherSurveillances />}
       {activeTab === "SUJETS" && <TeacherSujetsTab />}
       {activeTab === "JURYS" && <TeacherJurysTab />}
